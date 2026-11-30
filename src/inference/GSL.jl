@@ -69,9 +69,10 @@ function check_method_options( ::GSL, options )
     return nothing
 end
 
-# Simulate once (or n_loss_evals times, averaging), and compare against the fixed target
-# mean/covariance estimated once from the observed data (see train_target/TargetData). GSL keeps
-# no per-state data (method_data is nothing).
+# Simulate once (or n_loss_evals = R times, averaging), and compare against the fixed target
+# mean/covariance estimated once from the observed data (see train_target/TargetData). Returns the
+# log-likelihood term -ℓ/T with ℓ = (1/R) Σ_r loss( ỹ^(r) ). GSL keeps no per-state data
+# (method_data is nothing).
 function log_likelihood!( method_data, gsl::GSL, inference_state, target, model, mcmc_options, rng )
     loss_function = gsl.loss
     options = target.options
@@ -95,5 +96,8 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
         loss += scale_loss( loss_function, raw_loss, target )
     end
 
-    return loss / options.n_loss_evals
+    mean_loss = loss / options.n_loss_evals
+    log_likelihood = -mean_loss
+
+    return log_likelihood
 end

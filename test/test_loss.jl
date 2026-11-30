@@ -12,16 +12,16 @@
             @test LogLikelihood(4.0).inverse_scaling == 0.25
         end
 
-        @testset "three-argument form is minus half the Mahalanobis distance" begin
+        @testset "three-argument form is the loss ℓ = half the Mahalanobis distance" begin
             C = regularized_cholesky(cov(randn(StableRNG(51), 4, 30)'))
             x = [1.0, 2.0, 3.0, 4.0]
             xs = [0.5, 2.5, 2.0, 5.0]
             d = x - xs
 
-            @test LogLikelihood()(x, xs, C) ≈ -0.5 * dot(d, C \ d)
+            @test LogLikelihood()(x, xs, C) ≈ 0.5 * dot(d, C \ d)
             @test LogLikelihood()(x, x, C) == 0.0                 # zero at the target
             @test LogLikelihood()(x, xs, C) ≈ LogLikelihood()(xs, x, C)   # symmetric
-            @test LogLikelihood()(x, xs, C) < 0.0
+            @test LogLikelihood()(x, xs, C) > 0.0                 # a loss: positive away from the target
         end
 
         @testset "the callable returns the raw, unscaled value" begin
@@ -57,15 +57,15 @@
         target, _ = make_target(data, ChamferDistance(1); training_resamplings = 50)
         sim = [0.5]
         raw = RobustChamfer()(sim, target.obs_mean, target.cov_factorization)
-        @test raw ≈ -0.5
-        @test scale_loss(RobustChamfer(2.0), raw, target) ≈ -0.25
+        @test raw ≈ 0.5
+        @test scale_loss(RobustChamfer(2.0), raw, target) ≈ 0.25
 
         @testset "three-argument form just sums the chamfer distances in x" begin
             # The robust chamfer distance has no covariance term (unlike LogLikelihood's Mahalanobis
             # form); x_star/cov_factorization are accepted only for signature symmetry and ignored.
             C = regularized_cholesky(cov(randn(StableRNG(52), 3, 20)'))
             x = [1.0, 2.0, 3.0]
-            @test RobustChamfer()(x, zeros(3), C) ≈ -sum(x)
+            @test RobustChamfer()(x, zeros(3), C) ≈ sum(x)
             @test RobustChamfer()(x, zeros(3), C) == RobustChamfer()(x, ones(3), C)
         end
     end
@@ -129,6 +129,29 @@
             b = evaluate_log_target([0.0, 1.0], target, model, opts; rng_seed = seed)
             @test a == b
             @test a != evaluate_log_target([0.0, 1.0], target, model, opts; rng_seed = UInt64(100))
+        end
+
+        @testset "the log-target is -ℓ/T plus the log-prior" begin
+            # π_T(θ | x) ∝ exp(-ℓ/T) π(θ). Flat priors, NoResampling and a fixed seed make the
+            # simulated summary deterministic, so the log-target can be rebuilt from the loss.
+            seed = UInt64(99)
+            params = [0.0, 1.0]
+            for temperature in (1.0, 2.0)
+                target, _ = make_target(data, StandardECDF(5);
+                                        resampling_type = NoResampling(), training_resamplings = 20,
+                                        inference_method = GSL(loss = LogLikelihood(temperature)))
+                log_target = evaluate_log_target(params, target, model, opts; rng_seed = seed)
+
+                simulated_model = update_model_parameters(model, params)
+                sim_container = EmpiricalLikelihoodToolbox.create_simulated_data(
+                    simulated_model, target, target.buffers, target.options, Xoshiro(seed))
+                sim_statistic = EmpiricalLikelihoodToolbox.calculate_simulated_statistics(
+                    target, sim_container, target.summary_statistics, target.buffers, target.options)
+                ell = LogLikelihood()(sim_statistic, target.obs_mean, target.cov_factorization)
+
+                @test ell > 0.0
+                @test log_target ≈ -ell / temperature
+            end
         end
 
         @testset "a length-changing resampler adds unseeded randomness" begin

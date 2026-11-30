@@ -22,8 +22,9 @@ where Φ is the RK4 flow of the ODE with step `dt_sol` (`lorenz63_flow`). The fi
 after `burn_in` time units of the same noisy dynamics, and y_1 observes it.
 
 # Examples
-model = Lorenz63Model(dt_obs = 1.0, x0 = [1.0, 0.0, 0.0])
-model = Lorenz63Model(dt_obs = 0.1, process_noise = 0.3, obs_noise = 1.0)
+`model = Lorenz63Model(dt_obs = 1.0, x0 = [1.0, 0.0, 0.0])`
+
+`model = Lorenz63Model(dt_obs = 0.1, process_noise = 0.3, obs_noise = 1.0)`
 """
 Base.@kwdef struct Lorenz63Model{T <: AbstractVector{Float64}} <: AbstractSimulationModel
     sigma::Float64 = 10.0

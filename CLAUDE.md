@@ -12,6 +12,10 @@ Haario et al. 2015, default), Bayesian Synthetic Likelihood (`BSL(n_sim)`, Wood 
 (`ABC(...)`, Marjoram et al. 2003), plus ABC rejection and ABC-SMC. The README has the summary
 catalog, method tradeoffs, references and a usage example.
 
+## Rules
+
+- Never create new folders in this repo without asking first (plans, notes, scratch included).
+
 ## Commands
 
 ```bash
@@ -103,7 +107,8 @@ code puts `string(inference_method)` in file names: keep this output stable.
 - **BSL**: training gives only the mean (one pass under `NoResampling`). Per step: `n_sim`
   simulations into `method_buffer` `(summary_length, n_sim)`, mean/covariance from their spread,
   same loss minus `0.5*logdet`. The target covariance is an unused identity placeholder.
-- Losses (`loss_functions.jl`) return raw values; `scale_loss` applies standardization (GSL only)
+- Losses (`loss_functions.jl`) return the raw loss ℓ ≥ 0 (paper sign: π_T ∝ exp(-ℓ/T) π); methods return
+  `-scale_loss(...)` = -ℓ/T, so `sschain` = -ℓ/T + log π. `scale_loss` applies standardization (GSL only)
   and `inverse_scaling`. `regularized_cholesky` (`utils/utils.jl`) is shared by GSL, BSL and ABC.
 - Option rules: BSL rejects `standardize`; GSL rejects it with `NoResampling`; ABC rejects
   `standardize`, `MCMCOptions.loss_function` and the deprecated `TargetData`. A non-`nothing`

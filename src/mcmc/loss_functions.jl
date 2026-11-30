@@ -1,6 +1,8 @@
 # Loss functions: raw callables `loss( sim, obs, cov_factorization )` returning the unscaled,
-# unstandardized value. Standardization and `inverse_scaling` are applied by `scale_loss`, which
-# the inference methods call (see src/inference/).
+# unstandardized loss ℓ ≥ 0 (smaller is a better fit). Sign convention as in the generalized
+# posterior π_T(θ | x) ∝ exp{ -ℓ(θ; x) / T } π(θ): the inference methods return the log-likelihood
+# term -ℓ/T, negating once after `scale_loss`, which applies standardization and `inverse_scaling`
+# (= 1/T) to ℓ (see src/inference/).
 @kwdef struct LogLikelihood
     scaling_parameter::Float64 = 1.0
     inverse_scaling::Float64 = 1.0/scaling_parameter
@@ -12,10 +14,11 @@ function LogLikelihood( scaling_parameter::Real )
     return LogLikelihood( scaling, inverse_scaling )
 end
 
+# ℓ = ½ (x - x*)ᵀ Σ⁻¹ (x - x*): minus the Gaussian log-likelihood, up to its normalizing constant.
 function (loss::LogLikelihood)( x::AbstractVector, x_star::AbstractVector, cov_factorization )
     delta = x - x_star
-    ss = -0.5*dot( delta, cov_factorization \ delta )
-    return ss
+    ell = 0.5*dot( delta, cov_factorization \ delta )
+    return ell
 end
 
 
@@ -30,14 +33,17 @@ function RobustChamfer( scaling_parameter::Real )
     return RobustChamfer( scaling, inverse_scaling )
 end
 
+# ℓ = Σ_k ρ_k: the sum of the Chamfer distances ρ(x̃, ỹ) in the summary (one per neighbour index k).
+# The summary already compares observed and simulated points, so x_star and cov_factorization are unused.
 function (loss::RobustChamfer)( x::AbstractVector, x_star::AbstractVector, cov_factorization )
-    ss = -sum( x )
-    return ss
+    ell = sum( x )
+    return ell
 end
 
 
 # Apply the target's standardization (only if requested in the options) and then the loss's
-# `inverse_scaling` to a raw loss value.
+# `inverse_scaling` (1/T) to a raw loss value ℓ. Returns ℓ/T (standardized if requested), still a
+# loss: the caller negates it to get the log-likelihood term.
 function scale_loss( loss, raw_value, target )
     scaled_value = raw_value
     if target.options.standardize

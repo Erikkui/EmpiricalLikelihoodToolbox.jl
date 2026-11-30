@@ -97,9 +97,13 @@ function log_likelihood!( method_data, bsl::BSL, inference_state, target, model,
     sim_cov_factorization = regularized_cholesky( cov( sim_summaries' ) )
 
     # The loss is symmetric in which side is "observed", so the simulated mean is compared against
-    # the fixed observed summary using the simulated covariance. The whole value is scaled.
+    # the fixed observed summary using the simulated covariance. ℓ = ½ δᵀ Σ̂⁻¹ δ + ½ log|Σ̂| (minus
+    # the Gaussian synthetic log-likelihood); the whole ℓ is scaled, then negated to -ℓ/T.
     raw_loss = loss_function( sim_mean, target.obs_mean, sim_cov_factorization )
-    raw_loss -= 0.5 * logdet( sim_cov_factorization )
+    raw_loss += 0.5 * logdet( sim_cov_factorization )
 
-    return scale_loss( loss_function, raw_loss, target )
+    scaled_loss = scale_loss( loss_function, raw_loss, target )
+    log_likelihood = -scaled_loss
+
+    return log_likelihood
 end

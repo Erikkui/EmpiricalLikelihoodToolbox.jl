@@ -257,8 +257,10 @@ Two MCMC algorithms are available for `mcmc_algorithm`:
 * `DRAM(proposal_width=0.01, adaptation_interval=50, n_stages=2, proposal_scale=[1.0, 0.5])` — delayed rejection adaptive Metropolis: on rejection, up to `n_stages` progressively smaller-scaled proposals are attempted before moving on.
 
 Two loss functions are available, set in the inference method (`GSL( loss = ... )`, `BSL( n_sim; loss = ... )`, default `LogLikelihood()`):
-* `LogLikelihood(scaling_parameter=1.0)` — the standard GSL/BSL Gaussian log-likelihood, `-0.5*(x - x*)ᵀΣ⁻¹(x - x*)`, comparing a summary against the target mean/covariance (scaled by `1/scaling_parameter`).
-* `RobustChamfer(scaling_parameter=1.0)` — an alternative loss geared towards Chamfer-distance-based summaries.
+* `LogLikelihood(scaling_parameter=1.0)` — the standard GSL/BSL Gaussian loss `ℓ = 0.5*(x - x*)ᵀΣ⁻¹(x - x*)` (minus the Gaussian log-likelihood), comparing a summary against the target mean/covariance.
+* `RobustChamfer(scaling_parameter=1.0)` — an alternative loss geared towards Chamfer-distance-based summaries: `ℓ = sum(x)`, the sum of the Chamfer distances in the summary.
+
+Sign convention: a loss returns `ℓ ≥ 0` (smaller is a better fit), and `scaling_parameter` is the temperature `T` of the generalized posterior `π_T(θ | x) ∝ exp(-ℓ(θ; x)/T) π(θ)`. The inference methods return the log-likelihood term `-ℓ/T`, and the chain's `sschain` stores the log-target `-ℓ/T + log π(θ)`.
 
 The following keyword settings are input to the `MCMCOptions` struct:
 * `nsteps::Int`: MCMC chain length. Default: `1000`.
