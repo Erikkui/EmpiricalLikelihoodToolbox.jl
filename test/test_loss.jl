@@ -185,6 +185,77 @@
             @test log_target ≈ -mean(losses) / temperature
         end
 
+        @testset "GSL with apply_debias subtracts half the mean pair loss" begin
+            # ℓ = (1/R) Σ_r loss(S_r, m) − ½ (2/R) Σ_i loss(S_{2i-1}, S_{2i}), recomputed by hand from
+            # the same simulations. Each statistic is copied: the returned vector is a shared buffer.
+            seed = UInt64(41)
+            params = [0.0, 1.0]
+            n_evals = 4
+            temperature = 2.0
+            loss_function = LogLikelihood()
+
+            log_targets = map((false, true)) do debias
+                target, _ = make_target(data, StandardECDF(5);
+                                        resampling_type = NoResampling(), training_resamplings = 20,
+                                        n_loss_evals = n_evals, apply_debias = debias,
+                                        inference_method = GSL(loss = LogLikelihood(temperature)))
+                log_target = evaluate_log_target(params, target, model, opts; rng_seed = seed)
+                (target, log_target)
+            end
+            target = log_targets[2][1]
+
+            simulated_model = update_model_parameters(model, params)
+            sim_containers = create_simulated_data(
+                simulated_model, target, target.buffers, target.options, Xoshiro(seed))
+            statistics = map(sim_containers) do sim_container
+                sim_statistic = calculate_simulated_statistics(
+                    target, sim_container, target.summary_statistics, target.buffers, target.options)
+                copy(sim_statistic)
+            end
+
+            cross_losses = [loss_function(statistic, target.obs_mean, target.cov_factorization)
+                            for statistic in statistics]
+            pair_losses = [loss_function(statistics[2 * pair - 1], statistics[2 * pair], target.cov_factorization)
+                           for pair in 1:(n_evals ÷ 2)]
+            @test all(>(0.0), pair_losses)                   # two different simulations
+            @test log_targets[1][2] ≈ -mean(cross_losses) / temperature
+            @test log_targets[2][2] ≈ -(mean(cross_losses) - 0.5 * mean(pair_losses)) / temperature
+        end
+
+        @testset "GSL with apply_debias and standardize: (ℓ − μ/2)/s" begin
+            seed = UInt64(43)
+            params = [0.0, 1.0]
+            n_evals = 2
+            loss_function = LogLikelihood()
+
+            target, training_summaries = make_target(data, StandardECDF(5);
+                                                     resampling_type = MovingBlockBootstrap(5),
+                                                     training_resamplings = 50, standardize = true,
+                                                     n_loss_evals = n_evals, apply_debias = true)
+            training_losses = [loss_function(column, target.obs_mean, target.cov_factorization)
+                               for column in eachcol(training_summaries)]
+            @test target.standardization_mean ≈ mean(training_losses) / 2
+            @test target.standardization_sd ≈ std(training_losses)
+
+            log_target = evaluate_log_target(params, target, model, opts; rng_seed = seed)
+
+            simulated_model = update_model_parameters(model, params)
+            sim_containers = create_simulated_data(
+                simulated_model, target, target.buffers, target.options, Xoshiro(seed))
+            statistics = map(sim_containers) do sim_container
+                sim_statistic = calculate_simulated_statistics(
+                    target, sim_container, target.summary_statistics, target.buffers, target.options)
+                copy(sim_statistic)
+            end
+            cross_mean = mean(loss_function(statistic, target.obs_mean, target.cov_factorization)
+                              for statistic in statistics)
+            pair_loss = loss_function(statistics[1], statistics[2], target.cov_factorization)
+            raw_loss = cross_mean - 0.5 * pair_loss
+
+            expected = -(raw_loss - target.standardization_mean) / target.standardization_sd
+            @test log_target ≈ expected
+        end
+
         @testset "a failed simulation gives -Inf" begin
             # A NaN parameter makes every simulated value NaN: create_simulated_data marks the
             # buffer with -Inf and GSL rejects the proposal.

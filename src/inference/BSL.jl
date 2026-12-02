@@ -73,6 +73,9 @@ function check_method_options( ::BSL, options )
     if options.n_loss_evals != 1
         throw( ArgumentError( "n_loss_evals = $(options.n_loss_evals) is not supported with BSL; set the number of simulations per step with BSL(n_sim) instead." ) )
     end
+    if options.apply_debias
+        throw( ArgumentError( "apply_debias=true is not supported with BSL (the correction is for GSL's loss averaged over n_loss_evals simulations)." ) )
+    end
     return nothing
 end
 

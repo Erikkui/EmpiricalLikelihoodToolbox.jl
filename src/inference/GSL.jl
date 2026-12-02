@@ -55,24 +55,48 @@ end
 # GSL's target covariance is fixed for the whole run, so it is factorized once here.
 finalize_target_covariance( ::GSL, cov_mat, summary_length ) = regularized_cholesky( cov_mat )
 
-# GSL needs no extra buffer.
+# GSL needs no extra buffer, except with apply_debias: then it keeps the n_loss_evals simulated
+# summaries of one evaluation, one per column, for the pair term (see apply_debias).
 allocate_method_buffer( ::GSL, summary_length ) = Matrix{Float64}( undef, 0, 0 )
+
+function allocate_method_buffer( gsl::GSL, summary_length, options )
+    if options.apply_debias
+        method_buffer = zeros( summary_length, options.n_loss_evals )
+    else
+        method_buffer = allocate_method_buffer( gsl, summary_length )
+    end
+    return method_buffer
+end
 
 # Standardization is calibrated from the spread of losses across training_summaries. NoResampling
 # is deterministic, so every training draw is identical (the loop runs training_resamplings times
 # over the same fixed indices) - the resulting spread is degenerate (zero variance), so
 # standardization is meaningless and disallowed under NoResampling.
-function check_method_options( ::GSL, options )
+#
+# apply_debias pairs the n_loss_evals simulations, so it needs an even number of at least 2. The
+# RobustChamfer loss sums a two-cloud summary S(x, y) and ignores its second argument, so its pair
+# term would be ρ(x, y), not the ρ(y, y′) between two simulations that the correction needs.
+function check_method_options( gsl::GSL, options )
     if options.resampling_type isa NoResampling && options.standardize
         throw( ArgumentError( "standardize=true is not supported with NoResampling (no variability to standardize against)." ) )
+    end
+    if options.apply_debias
+        n_loss_evals = options.n_loss_evals
+        if n_loss_evals < 2 || isodd( n_loss_evals )
+            throw( ArgumentError( "apply_debias=true needs an even n_loss_evals ≥ 2 (the simulations are paired), got $(n_loss_evals)." ) )
+        end
+        if gsl.loss isa RobustChamfer
+            throw( ArgumentError( "apply_debias=true is not supported with the RobustChamfer loss (its pair term would compare the observed data with a simulation, not two simulations)." ) )
+        end
     end
     return nothing
 end
 
 # Simulate once (or n_loss_evals = R times, averaging), and compare against the fixed target
 # mean/covariance estimated once from the observed data (see train_target/TargetData). Returns the
-# log-likelihood term -ℓ/T with ℓ = (1/R) Σ_r loss( ỹ^(r) ). GSL keeps no per-state data
-# (method_data is nothing).
+# log-likelihood term -ℓ/T with ℓ = (1/R) Σ_r loss( ỹ^(r) ). With apply_debias, ℓ also subtracts
+# half the mean loss between the R/2 disjoint pairs of simulated summaries (draft eq. 3; see
+# apply_debias). GSL keeps no per-state data (method_data is nothing).
 function log_likelihood!( method_data, gsl::GSL, inference_state, target, model, mcmc_options, rng )
     loss_function = gsl.loss
     options = target.options
@@ -93,10 +117,15 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
 
         sim_statistic = calculate_simulated_statistics( target, Rsim_container_ii, summaries, buffers, options )
         loss += loss_function( sim_statistic, target.obs_mean, target.cov_factorization )
+
+        # sim_statistic is a shared buffer, overwritten by the next evaluation: keep a copy
+        if options.apply_debias
+            buffers.method_buffer[ :, ii ] .= sim_statistic
+        end
     end
     loss /= options.n_loss_evals
 
-    # loss = apply_debias( loss, options )
+    loss = apply_debias( loss, buffers.method_buffer, loss_function, target )
 
     log_likelihood = -scale_loss( loss_function, loss, target )
 

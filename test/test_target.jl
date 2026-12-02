@@ -200,7 +200,7 @@
                                        standardize = true, training_resamplings = 100)
             losses = [loss(col, target.obs_mean, target.cov_factorization) for col in eachcol(tsum)]
             @test target.standardization_mean ≈ mean(losses)
-            @test target.standardization_sd ≈ std(losses; corrected = false)
+            @test target.standardization_sd ≈ std(losses)        # denominator B - 1, as in the draft
         end
 
         @testset "is rejected under NoResampling" begin

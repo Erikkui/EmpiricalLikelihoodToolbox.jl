@@ -171,6 +171,9 @@ function check_method_options( abc::ABC, options )
     if options.standardize
         throw( ArgumentError( "standardize=true is not supported with ABC (ABC has no loss function to standardize)." ) )
     end
+    if options.apply_debias
+        throw( ArgumentError( "apply_debias=true is not supported with ABC (ABC has no loss function to correct)." ) )
+    end
     if abc.n_sim < 1
         throw( ArgumentError( "ABC n_sim must be at least 1, got $(abc.n_sim)." ) )
     end

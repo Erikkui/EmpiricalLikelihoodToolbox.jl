@@ -59,3 +59,31 @@ function _loss_string( loss::Union{LogLikelihood, RobustChamfer} )
     return "$(loss_name)($(loss.scaling_parameter))"
 end
 _loss_string( loss ) = string( loss )
+
+
+# Energy-score correction of the averaged GSL loss (draft eq. 3), applied only with
+# options.apply_debias. `sim_statistics` holds the R simulated summaries of one evaluation, one per
+# column. Subtracts half the mean loss between the R/2 disjoint pairs (S_{2i-1}, S_{2i}):
+#     ℓ = (1/R) Σ_r loss( S_r, m ) − ½ (2/R) Σ_i loss( S_{2i-1}, S_{2i} ).
+# For LogLikelihood, E[ loss( S_r, m ) ] = ½ (s̄ - m)ᵀ Σ⁻¹ (s̄ - m) + ½ tr( Σ⁻¹ Σ_θ ) and
+# E[ loss( S_{2i-1}, S_{2i} ) ] = tr( Σ⁻¹ Σ_θ ), with s̄ and Σ_θ the mean and covariance of the
+# simulated summary at θ: the correction removes the simulator variance term, which otherwise makes
+# under-dispersed simulators look better. Runs before standardization; TargetData halves the
+# training mean for it.
+function apply_debias( loss, sim_statistics, loss_function, target )
+    if !target.options.apply_debias
+        return loss
+    end
+
+    n_pairs = size( sim_statistics, 2 ) / 2 |> Int
+    pair_sum = 0.0
+    for pair in 1:n_pairs
+        statistic_odd = @view sim_statistics[ :, 2*pair - 1 ]
+        statistic_even = @view sim_statistics[ :, 2*pair ]
+        pair_sum += loss_function( statistic_odd, statistic_even, target.cov_factorization )
+    end
+
+    pair_mean = pair_sum / n_pairs
+    debiased_loss = loss - 0.5*pair_mean
+    return debiased_loss
+end

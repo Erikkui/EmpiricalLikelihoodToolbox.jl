@@ -29,6 +29,14 @@ end
         @test step_allocation_count( target, mcmc_options ) <= 25
     end
 
+    @testset "GSL, StandardECDF, apply_debias" begin
+        # Two simulations and one pair loss per evaluation; the summaries are copied into the
+        # preallocated method buffer
+        target, _ = make_target( data, StandardECDF( 10 ); resampling_type = resampler, model = model,
+                                 n_loss_evals = 2, apply_debias = true )
+        @test step_allocation_count( target, mcmc_options ) <= 40
+    end
+
     @testset "GSL, ChamferECDF" begin
         target, _ = make_target( data, ChamferECDF( 5, 1 ); resampling_type = resampler, model = model,
                                  training_resamplings = 5 )

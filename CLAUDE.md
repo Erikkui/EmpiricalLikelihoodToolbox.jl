@@ -111,7 +111,9 @@ code puts `string(inference_method)` in file names: keep this output stable.
   `-scale_loss(...)` = -ℓ/T, so `sschain` = -ℓ/T + log π. `scale_loss` applies standardization (GSL only)
   and `inverse_scaling`. `regularized_cholesky` (`utils/utils.jl`) is shared by GSL, BSL and ABC.
 - Option rules: BSL rejects `standardize`; GSL rejects it with `NoResampling`; ABC rejects
-  `standardize`, `MCMCOptions.loss_function` and the deprecated `TargetData`. A non-`nothing`
+  `standardize`, `MCMCOptions.loss_function` and the deprecated `TargetData`. `apply_debias`
+  (GSL only, `apply_debias` in `loss_functions.jl`) needs an even `n_loss_evals ≥ 2` and rejects
+  `RobustChamfer`; BSL and ABC reject it. A non-`nothing`
   `MCMCOptions.loss_function` must equal the method's loss, else `mcmcrun` throws.
 
 ## ABC (`src/inference/ABC/`, `src/abc/`)

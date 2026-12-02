@@ -7,6 +7,7 @@
 #   train_target( method, statistics, data_container, buffer_container, options ) -> (mean, cov or nothing, training_summaries)
 #   finalize_target_covariance( method, cov_mat, summary_length ) -> factorization stored in the target
 #   allocate_method_buffer( method, summary_length ) -> method-specific scratch buffer, shared by all evaluated states
+#     (a method whose buffer depends on the options implements allocate_method_buffer( method, summary_length, options ))
 #   check_method_options( method, options ) -> throws ArgumentError on an invalid combination
 #   finalize_inference_method( method, target, training_summaries, rng ) -> target, run at the end of TargetData
 #
@@ -25,6 +26,9 @@
 #   allocate_results( method, model, chain_length, n_stages ) -> ResultsBuffer
 #   record_chain_step!( results, method, inference_state, current, ii ) -> stores the current state at step ii
 #   finalize_results( results, method, inference_state, last_step ) -> results of a run that stored last_step states
+
+# Methods whose scratch buffer does not depend on the options implement only the 2-arg form.
+allocate_method_buffer( method::AbstractInferenceMethod, summary_length, options ) = allocate_method_buffer( method, summary_length )
 
 # GSL and BSL need nothing resolved.
 finalize_inference_method( method::AbstractInferenceMethod, target, training_summaries, rng ) = target

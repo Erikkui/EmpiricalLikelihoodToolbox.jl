@@ -62,6 +62,31 @@
     @testset "allocate_method_buffer" begin
         @test size(EmpiricalLikelihoodToolbox.allocate_method_buffer(GSL(), 6)) == (0, 0)
         @test size(EmpiricalLikelihoodToolbox.allocate_method_buffer(BSL(7), 6)) == (6, 7)
+
+        # The options form: GSL keeps the n_loss_evals summaries only for apply_debias
+        debias_options = MethodsOptions(n_loss_evals = 4, apply_debias = true)
+        plain_options = MethodsOptions(n_loss_evals = 4)
+        @test size(EmpiricalLikelihoodToolbox.allocate_method_buffer(GSL(), 6, debias_options)) == (6, 4)
+        @test size(EmpiricalLikelihoodToolbox.allocate_method_buffer(GSL(), 6, plain_options)) == (0, 0)
+        @test size(EmpiricalLikelihoodToolbox.allocate_method_buffer(BSL(7), 6, plain_options)) == (6, 7)
+    end
+
+    @testset "apply_debias option checks" begin
+        # The simulations are paired: n_loss_evals must be even and at least 2
+        for n_evals in (1, 3)
+            @test_throws ArgumentError make_target(data, StandardECDF(5);
+                                                   apply_debias = true, n_loss_evals = n_evals)
+        end
+        target, _ = make_target(data, StandardECDF(5); apply_debias = true, n_loss_evals = 2)
+        @test size(target.buffers.method_buffer) == (target.summary_length, 2)
+
+        @test_throws ArgumentError make_target(data, ChamferDistance(1);
+                                               apply_debias = true, n_loss_evals = 2,
+                                               inference_method = GSL(loss = RobustChamfer()))
+        @test_throws ArgumentError make_target(data, StandardECDF(5); apply_debias = true,
+                                               inference_method = BSL(5))
+        @test_throws ArgumentError make_target(data, StandardECDF(5); apply_debias = true,
+                                               inference_method = ABC(n_sim = 4))
     end
 
     @testset "the method's loss is used by evaluate_log_target" begin

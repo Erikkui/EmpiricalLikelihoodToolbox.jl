@@ -40,6 +40,7 @@ Base.@kwdef struct MethodsOptions{R, F, E, IM}
     embedding_dim::E = 0
     embedding_type::Symbol = :delay    # :delay, :diff
     inference_method::IM = GSL()
+    apply_debias::Bool = false
 end
 
 #------------Buffer container for non-allocating in-place computations
