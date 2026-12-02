@@ -227,6 +227,20 @@ function donsker_covariance( ecdf, ndata::Int )
     return cov_matrix
 end
 
+function embedding!( data_out, data_in, embedding_dims, embedding_type::Symbol = :delay )
+    if embedding_dims == 0 || isempty(embedding_dims)
+        return copyto!( data_out, data_in )
+    end
+
+    if embedding_type == :delay
+        return _delay_embedding!( data_out, data_in, embedding_dims )
+    elseif embedding_type == :diff
+        return _diff_embedding!( data_out, data_in, embedding_dims )
+    else
+        throw( ArgumentError( "Unknown embedding_type $(embedding_type). Must be :delay or :diff." ) )
+    end
+end
+
 function embedding( data_in, embedding_dims, embedding_type::Symbol = :delay )
     if embedding_dims == 0 || isempty(embedding_dims)
         return data_in
@@ -247,13 +261,26 @@ function _delay_embedding( data_in::AbstractMatrix, embedding_dims )
     return _delay_embedding( vec(data_in), embedding_dims )
 end
 
+function _delay_embedding!( data_out, data_in::AbstractMatrix, embedding_dims )
+    size( data_in, 1 ) == 1 || throw( ArgumentError(
+        "embedding is only supported for one-dimensional data (got $(size(data_in, 1)) rows); multidimensional trajectories should not be embedded." ) )
+    return _delay_embedding!( data_out, vec(data_in), embedding_dims )
+end
+
 function _delay_embedding( data_in, embedding_dims )
     Nobs = length( data_in )
     max_embed = maximum( embedding_dims )
     output_dim = 1 + length( embedding_dims )
     output_length = Nobs - max_embed
-
     output_data = zeros( output_dim, output_length )
+
+    _delay_embedding!( output_data, data_in, embedding_dims )
+    return output_data
+end
+
+function _delay_embedding!( output_data, data_in, embedding_dims )
+    Nobs = length( data_in )
+    max_embed = maximum( embedding_dims )
 
     output_data[1, :] = data_in[ max_embed+1:end ]
 
@@ -265,7 +292,7 @@ function _delay_embedding( data_in, embedding_dims )
         output_data[ ii+1, :] = embedding_temp
     end
 
-    return output_data
+    return nothing
 end
 
 # Diff embedding: (y_t, y_t - y_{t-tau}), i.e. the series paired with its own lag-tau difference.
@@ -275,7 +302,13 @@ function _diff_embedding( data_in::AbstractMatrix, embedding_dims )
     return _diff_embedding( vec(data_in), embedding_dims )
 end
 
-function _diff_embedding( data_in, embedding_dims )
+function _diff_embedding!( data_out, data_in::AbstractMatrix, embedding_dims )
+    size( data_in, 1 ) == 1 || throw( ArgumentError(
+        "embedding is only supported for one-dimensional data (got $(size(data_in, 1)) rows); multidimensional trajectories should not be embedded." ) )
+    return _diff_embedding!( data_out, vec(data_in), embedding_dims )
+end
+
+function _diff_embedding!( data_out, data_in, embedding_dims )
     tau = embedding_dims isa Integer ? embedding_dims : only( embedding_dims )
     tau > 0 || throw( ArgumentError( "Diff embedding requires a positive lag, got $(tau)." ) )
 
@@ -283,10 +316,18 @@ function _diff_embedding( data_in, embedding_dims )
     y1 = @view data_in[ tau+1:end ]
     y0 = @view data_in[ 1:Nobs-tau ]
 
-    output_data = zeros( 2, Nobs - tau )
-    output_data[1, :] = y1
-    output_data[2, :] = y1 .- y0
+    data_out[1, :] = y1
+    data_out[2, :] = y1 .- y0
 
+    return nothing
+end
+
+function _diff_embedding( data_in, embedding_dims )
+    tau = embedding_dims isa Integer ? embedding_dims : only( embedding_dims )
+    tau > 0 || throw( ArgumentError( "Diff embedding requires a positive lag, got $(tau)." ) )
+    Nobs = length( data_in )
+    output_data = zeros( 2, Nobs - tau )
+    _diff_embedding!( output_data, data_in, embedding_dims )
     return output_data
 end
 

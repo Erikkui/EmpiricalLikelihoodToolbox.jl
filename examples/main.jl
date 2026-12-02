@@ -17,20 +17,20 @@ using CairoMakie
 function run_test_mcmc()
 
     lossfun = LogLikelihood( scaling_parameter = 1.0 )
-    inference_method = BSL( 500; loss = lossfun )    # The loss lives in the inference method
+    inference_method = GSL( loss = lossfun )    # The loss lives in the inference method
     axis_unif = :yax
     covariance_type = :cov
 
-    nrep_training = 5000
-    chain_length = 30000
+    nrep_training = 1000
+    chain_length = 5000
 
     nbin = 10
     knn = 1
 
-    n_loss_evals = 1
+    n_loss_evals = 10
     n_summaries = 1
 
-    Ndata = 50
+    Ndata = 200
     dt_obs = 1.0
     t_end = Ndata * dt_obs
 
@@ -40,7 +40,7 @@ function run_test_mcmc()
 
     likelihood_noise_scale = 0.0
 
-    model = RickerModel()
+    model = Lorenz63Model()
     data = solve_model( model, t_end )
     # data = embedding( data, 2 )
 
@@ -61,8 +61,8 @@ function run_test_mcmc()
 
     # resampler = NoResampling()
     # resampler = StandardBootstrap()
-    # resampler = RademacherSplit()
-    resampler = ContiguousBlockSplit( timeseries_block_size = timeseries_block_size )
+    resampler = RademacherSplit()
+    # resampler = ContiguousBlockSplit( timeseries_block_size = timeseries_block_size )
 
     sampler = AM( proposal_width = 0.01, adaptation_interval = 50 )
     # sampler = DRAM( proposal_width = 0.01, adaptation_interval = 50, n_stages = 2, proposal_scale = [1.0, 0.01] )
@@ -77,7 +77,7 @@ function run_test_mcmc()
     priors = NamedTuple{ param_names }( prior_distributions)
 
     summary_statistics = JointSummaryStatistics(
-        StandardECDF(10), CumulativeSum( 7 )
+        StandardECDF(10, 3)
         )
 
 

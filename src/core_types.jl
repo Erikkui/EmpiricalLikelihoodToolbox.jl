@@ -43,20 +43,23 @@ Base.@kwdef struct MethodsOptions{R, F, E, IM}
 end
 
 #------------Buffer container for non-allocating in-place computations
-struct BufferContainer{S, I, M, SD, ST, MB}
+struct BufferContainer{S, I, M, SB, SD, ST, SC, MB}
     summary_buffers::S
     training_buffer::M
     mcmc_buffer::M
+    solver::SB
+    simulations::SB
     simulation_diffs::SD
     simulation_statistic::ST
+    simulation_containers::SC
     index_cache::I
     method_buffer::MB    # Inference-method specific scratch space, see allocate_method_buffer
 end
 
 #------------Container for passing data, differences and options to functions
-Base.@kwdef struct DataContainer{M <: AbstractMatrix{Float64}, D <: AbstractVector{Matrix{Float64}}, O, P}
+Base.@kwdef struct DataContainer{M, D, O, P}
     observations::M
-    differences::D = Vector{Matrix{Float64}}(undef, 0)
+    differences::D
     difference_orders::O = [0]
     options::P = MethodsOptions()
 end

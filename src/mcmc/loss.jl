@@ -3,35 +3,32 @@ function create_simulated_data( model, target, buffers, options, rng )
     ndata = options.N_obs
     embedding_dim = options.embedding_dim
     embedding_type = options.embedding_type
+    n_loss_evals = options.n_loss_evals
+    Rsim_sol_buffer = buffers.solver
+    Rsim_buffer = buffers.simulations
+    Rsim_diff_buffer = buffers.simulation_diffs
+    Rsim_container_all = buffers.simulation_containers
     dt_obs = model.dt_obs
 
-    # TODO impement solve_model!()
-    Rsim = solve_model( model, ndata*dt_obs; rng = rng )::Matrix{Float64}
-    Rsim = embedding( Rsim, embedding_dim, embedding_type )
+    for ii in 1:n_loss_evals
+        Rsim_sol = Rsim_sol_buffer[ii]
+        Rsim = Rsim_buffer[ii]
+        Rsim_diff = Rsim_diff_buffer[ii]
 
-    if !all(isfinite, Rsim)
-        # println("Simulation returned NaN values. Returning -Inf for likelihood.")
-        Rsim .= -Inf
-        Rsim_container = DataContainer(
-            observations=Rsim,
-            differences=buffers.simulation_diffs,
-            difference_orders=diff_orders,
-            options=options
-            )
-        return Rsim_container
+        solve_model!( Rsim_sol, model, ndata*dt_obs; rng = rng )
+
+        # If non-finite, the data is invalid; the -Inf marks it for the caller
+        if !all( isfinite, Rsim_sol )
+            Rsim .= -Inf
+        else
+            embedding!( Rsim, Rsim_sol, embedding_dim, embedding_type )
+            if maximum( diff_orders ) > 0
+                calculate_diffs!( Rsim_diff, Rsim, diff_orders, dt_obs )
+            end
+        end
     end
 
-    if maximum(diff_orders) > 0
-        calculate_diffs!( buffers.simulation_diffs, Rsim, diff_orders, dt_obs )
-    end
-
-    Rsim_container = DataContainer(
-        observations=Rsim,
-        differences=buffers.simulation_diffs,
-        difference_orders=diff_orders,
-        options=options
-        )
-    return Rsim_container
+    return Rsim_container_all
 end
 
 function calculate_simulated_statistics( target, Rsim_container, summaries, buffers, options )

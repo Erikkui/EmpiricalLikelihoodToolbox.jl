@@ -15,11 +15,13 @@ end
 const FAIL_AFTER_CALLS = Ref(typemax(Int))
 const FAILING_MODEL_CALLS = Ref(0)
 
-function EmpiricalLikelihoodToolbox.solve_model(model::FailingNormalModel, t_end::Float64; rng)
+# create_simulated_data only calls the in-place solver, so the failure hook lives there.
+function EmpiricalLikelihoodToolbox.solve_model!(Rsim, model::FailingNormalModel, t_end::Float64; rng)
     FAILING_MODEL_CALLS[] += 1
     FAILING_MODEL_CALLS[] > FAIL_AFTER_CALLS[] && error("simulated mid-chain failure")
     normal_model = NormalModel(mu = model.mu, sigma = model.sigma)
-    return solve_model(normal_model, t_end; rng = rng)
+    solve_model!(Rsim, normal_model, t_end; rng = rng)
+    return Rsim
 end
 
 # ABC target over NormalModel data: NoResampling, :scaled distance from pilot MADs, ε from the pilot

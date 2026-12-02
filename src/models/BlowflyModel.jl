@@ -33,7 +33,7 @@ Base.@kwdef struct BlowflyModel{E} <: AbstractSimulationModel
     active_parameters::Tuple{ Vararg{Symbol} } = (:delta, :P, :N0, :sigma2_p, :tau, :sigma2_d)
 end
 
-function solve_model( model::BlowflyModel, t_end::Float64; rng=Random.default_rng() )
+function solve_model!( Rsim, model::BlowflyModel, t_end::Float64; rng=Random.default_rng() )
 
     # Unpack parameters
     _, parameters = get_all_model_params(model)
@@ -70,7 +70,13 @@ function solve_model( model::BlowflyModel, t_end::Float64; rng=Random.default_rn
 
     # Remove initial lag and burn-in period from N, and keep every obs_every-th day (all days when dt_obs = dt_sol)
     obs_every = round( Int, model.dt_obs / model.dt_sol )
-    N = N[:, lag+1+burn_in:obs_every:end]
+    Rsim .= N[:, lag+1+burn_in:obs_every:end]
 
-    return N
+    return nothing
+end
+
+function solve_model( model::BlowflyModel, t_end::Float64; rng=Random.default_rng() )
+    Rsim = zeros( 1, round(Int, t_end/model.dt_obs) )
+    solve_model!( Rsim, model, t_end; rng=rng )
+    return Rsim
 end

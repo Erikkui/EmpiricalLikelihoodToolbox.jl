@@ -130,18 +130,59 @@
             @test size(target.buffers.method_buffer) == (target.summary_length, 7)
         end
 
-        @testset "simulation_diffs has max_diff_order + 2 entries" begin
-            target, _ = make_target(wiggly(40), StandardECDFDiff(5, 2))
-            d = target.buffers.simulation_diffs
-            @test length(d) == 4                            # 2 orders + 2 scratch
-            @test size(d[1]) == (0, 0)                      # order 1 was not requested
-            @test size(d[2]) == (1, 40)
-            @test size(d[end-1]) == (1, 40) && size(d[end]) == (1, 40)
+        @testset "simulation_diffs: one set per loss evaluation, max_diff_order + 2 entries each" begin
+            n_evals = 3
+            target, _ = make_target(wiggly(40), StandardECDFDiff(5, 2); n_loss_evals = n_evals)
+            all_diffs = target.buffers.simulation_diffs
+            @test length(all_diffs) == n_evals
+
+            for d in all_diffs
+                @test length(d) == 4                        # 2 orders + 2 scratch
+                @test size(d[1]) == (0, 0)                  # order 1 was not requested
+                @test size(d[2]) == (1, 40)
+                @test size(d[end-1]) == (1, 40) && size(d[end]) == (1, 40)
+            end
+
+            # Each loss evaluation writes its own differences, so no two sets may share an array
+            @test all_diffs[1][2] !== all_diffs[2][2]
         end
 
         @testset "no derivatives means no difference buffers" begin
-            target, _ = make_target(data, StandardECDF(5))
-            @test isempty(target.buffers.simulation_diffs)
+            n_evals = 2
+            target, _ = make_target(data, StandardECDF(5); n_loss_evals = n_evals)
+            @test length(target.buffers.simulation_diffs) == n_evals
+            @test all(isempty, target.buffers.simulation_diffs)
+        end
+
+        @testset "solver and simulation buffers: raw and embedded shapes, one per loss evaluation" begin
+            n_evals = 3
+            series = wiggly(40)
+            tau = 2
+            target, _ = make_target(series, StandardECDF(5);
+                                    n_loss_evals = n_evals, embedding_dim = tau)
+            b = target.buffers
+
+            @test length(b.solver) == n_evals
+            @test length(b.simulations) == n_evals
+            @test all(m -> size(m) == size(series), b.solver)                   # before embedding
+            @test all(m -> size(m) == size(target.data.observations), b.simulations)  # after
+            @test size(target.data.observations) == (2, 40 - tau)
+            @test b.solver[1] !== b.solver[2] && b.simulations[1] !== b.simulations[2]
+        end
+
+        @testset "simulation containers are prebuilt over the buffers, concretely typed" begin
+            n_evals = 2
+            target, _ = make_target(wiggly(40), StandardECDFDiff(5, 1); n_loss_evals = n_evals)
+            b = target.buffers
+            containers = b.simulation_containers
+
+            @test length(containers) == n_evals
+            @test isconcretetype(eltype(containers))
+            for ii in 1:n_evals
+                @test containers[ii].observations === b.simulations[ii]
+                @test containers[ii].differences === b.simulation_diffs[ii]
+                @test containers[ii].difference_orders == target.data.difference_orders
+            end
         end
     end
 

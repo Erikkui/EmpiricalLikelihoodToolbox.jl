@@ -63,10 +63,15 @@ finalize_target_covariance( ::BSL, cov_mat, summary_length ) = cholesky( Matrix(
 allocate_method_buffer( bsl::BSL, summary_length ) = zeros( summary_length, bsl.n_sim )
 
 # Standardization is calibrated against the identity placeholder covariance, which is inconsistent
-# with the covariance BSL estimates from simulations, so it is not supported.
+# with the covariance BSL estimates from simulations, so it is not supported. n_loss_evals is GSL's
+# averaging over simulations; BSL already uses n_sim simulations per step, so it must stay 1 (each
+# create_simulated_data call then simulates exactly one dataset).
 function check_method_options( ::BSL, options )
     if options.standardize
         throw( ArgumentError( "standardize=true is not supported with BSL (standardization is calibrated with a placeholder covariance, not BSL's simulated one)." ) )
+    end
+    if options.n_loss_evals != 1
+        throw( ArgumentError( "n_loss_evals = $(options.n_loss_evals) is not supported with BSL; set the number of simulations per step with BSL(n_sim) instead." ) )
     end
     return nothing
 end
@@ -83,7 +88,9 @@ function log_likelihood!( method_data, bsl::BSL, inference_state, target, model,
     sim_summaries = buffers.method_buffer
 
     for jj in 1:bsl.n_sim
-        Rsim_container = create_simulated_data( model, target, buffers, options, rng )
+        # n_loss_evals == 1 under BSL (check_method_options), so this is one simulation
+        Rsim_containers = create_simulated_data( model, target, buffers, options, rng )
+        Rsim_container = Rsim_containers[1]
 
         if isinf( Rsim_container.observations[1] )
             return -Inf

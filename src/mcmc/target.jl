@@ -14,26 +14,45 @@ function initialize_datacontainer( data, options, diff_orders, dt_obs::Float64 )
     return data_container
 end
 
-function allocate_buffers( statistics::Tuple, data_container, options, diff_orders )
+function allocate_buffers( statistics::Tuple, data, data_container, options, diff_orders )
     training_resamplings = options.training_resamplings
     n_summaries = options.n_summaries
     resampling_type = options.resampling_type
+    n_loss_evals = options.n_loss_evals
 
     observations = data_container.observations
 
+    buffer_solver = Vector{Matrix{Float64}}(undef, n_loss_evals)
+    buffer_simulations = Vector{Matrix{Float64}}(undef, n_loss_evals)
+    for ii in 1:n_loss_evals
+        # For storing the simulated data before embedding
+        buffer_solver[ii] = zeros( size(data) )
+        # For storing the simulated data after embedding
+        buffer_simulations[ii] = zeros( size(observations) )
+    end
+
     ind_size = get_index_size( resampling_type, observations, options )
     max_diff_order = maximum(diff_orders)
+
     if max_diff_order > 0
-        buffer_differences = Vector{Matrix{Float64}}(undef, max_diff_order+2 )
-        for ii in 1:max_diff_order
-            if ii in diff_orders
-                buffer_differences[ii] = zeros( size(observations) )
-            else
-                buffer_differences[ii] = Matrix{Float64}(undef, 0, 0)
+
+        # Buffers for the differences of the simulated data, one vector of difference
+        # matrices per loss evaluation
+        buffer_differences = Vector{Vector{Matrix{Float64}}}(undef, n_loss_evals)
+        for nn in 1:n_loss_evals
+            buffer_differences_nn = Vector{Matrix{Float64}}(undef, max_diff_order+2 )
+            for ii in 1:max_diff_order
+                if ii in diff_orders
+                    buffer_differences_nn[ii] = zeros( size(observations) )
+                else
+                    buffer_differences_nn[ii] = Matrix{Float64}(undef, 0, 0)
+                end
             end
+            buffer_differences_nn[ end-1 ] = zeros( size(observations) )
+            buffer_differences_nn[ end ] = zeros( size(observations) )
+
+            buffer_differences[nn] = buffer_differences_nn
         end
-        buffer_differences[ end-1 ] = zeros( size(observations) )
-        buffer_differences[ end ] = zeros( size(observations) )
 
         # calculate_diffs pads the boundaries by nearest-neighbour copy to keep the column count
         # equal to the observations', so index ii means the same time point in both - but the
@@ -44,7 +63,7 @@ function allocate_buffers( statistics::Tuple, data_container, options, diff_orde
         max_ind = ind_size - max_diff_order
         index_cache = collect( min_ind:max_ind )
     else
-        buffer_differences = Vector{Matrix{Float64}}(undef, 0)
+        buffer_differences = [Vector{Matrix{Float64}}(undef, 0) for _ in 1:n_loss_evals]
         index_cache = collect( 1:ind_size )
     end
 
@@ -65,12 +84,27 @@ function allocate_buffers( statistics::Tuple, data_container, options, diff_orde
 
     method_buffer = allocate_method_buffer( options.inference_method, training_summary_length )
 
+    # One container per loss evaluation. Each one only references its buffers, which
+    # create_simulated_data overwrites in place, so the containers are built once here.
+    simulation_containers = [
+        DataContainer(
+            observations = buffer_simulations[ii],
+            differences = buffer_differences[ii],
+            difference_orders = diff_orders,
+            options = data_container.options,
+            )
+        for ii in 1:n_loss_evals
+        ]
+
     buffers = BufferContainer(
         stat_buffers,
         training_buffer,
         mcmc_buffer,
+        buffer_solver,
+        buffer_simulations,
         buffer_differences,
         simulation_statistic_buffer,
+        simulation_containers,
         index_cache,
         method_buffer,
         )
@@ -129,7 +163,7 @@ function TargetData(
     data_container = initialize_datacontainer( observations, options, diff_orders, model.dt_obs )
 
     # Create buffers for use in resampling
-    buffer_container, data_container, total_summary_length = allocate_buffers( statistics, data_container, options, diff_orders )
+    buffer_container, data_container, total_summary_length = allocate_buffers( statistics, data, data_container, options, diff_orders )
 
     # allocate_buffers writes the post-trim effective_N_obs into data_container.options; keep this
     # binding in sync so target.options and target.data.options don't diverge.

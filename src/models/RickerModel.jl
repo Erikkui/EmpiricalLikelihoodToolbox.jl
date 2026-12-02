@@ -28,7 +28,8 @@ function step!(rng::AbstractRNG, m::RickerModel, n )
 end
 
 
-function solve_model( model::RickerModel, t_end::Float64; rng=Random.default_rng(), transient_time = 100.0, transform_log1p=false, return_hidden_states=false )
+
+function solve_model!( Rsim, model::RickerModel, t_end::Float64; rng=Random.default_rng(), transient_time = 100.0, transform_log1p=false, return_hidden_states=false )
     dt_obs = model.dt_obs
     dt_sol = model.dt_sol
 
@@ -57,16 +58,27 @@ function solve_model( model::RickerModel, t_end::Float64; rng=Random.default_rng
         end
     end
 
-    trajectory = trajectory[ :, obs_inds ]
+    Rsim .= trajectory[ :, obs_inds ]
 
     if transform_log1p
-        trajectory = log1p.( trajectory )
+        Rsim .= log1p.( Rsim )
     end
 
     if return_hidden_states
         hidden_states = hidden_states[ :, obs_inds ]
-        return trajectory, hidden_states
+        return Rsim, hidden_states
     else
-        return trajectory
+        return Rsim
+    end
+end
+
+function solve_model( model::RickerModel, t_end::Float64; rng=Random.default_rng(), transient_time = 100.0, transform_log1p=false, return_hidden_states=false )
+    Rsim = zeros( 1, round(Int, t_end/model.dt_obs) )
+    if return_hidden_states
+        Rsim, hidden_states = solve_model!( Rsim, model, t_end; rng=rng, transient_time=transient_time, transform_log1p=transform_log1p, return_hidden_states=true )
+        return Rsim, hidden_states
+    else
+        solve_model!( Rsim, model, t_end; rng=rng, transient_time=transient_time, transform_log1p=transform_log1p )
+        return Rsim
     end
 end

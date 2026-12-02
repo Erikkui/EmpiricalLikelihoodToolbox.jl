@@ -33,6 +33,14 @@
         @test_throws ArgumentError BSL(; n_sim = 5, loss = RobustChamfer())
     end
 
+    @testset "BSL rejects n_loss_evals > 1" begin
+        # BSL sets its simulations per step with n_sim; n_loss_evals is GSL's averaging
+        @test_throws ArgumentError make_target(data, StandardECDF(5);
+                                               inference_method = BSL(5), n_loss_evals = 2)
+        target, _ = make_target(data, StandardECDF(5); inference_method = BSL(5), n_loss_evals = 1)
+        @test target.options.n_loss_evals == 1
+    end
+
     @testset "standardize" begin
         @testset "throws under BSL" begin
             @test_throws ArgumentError make_target(data, StandardECDF(5); standardize = true,

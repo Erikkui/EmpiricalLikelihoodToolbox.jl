@@ -155,12 +155,28 @@
     end
 
     @testset "solve_model returns Matrix{Float64} for every model" begin
-        # loss.jl asserts ::Matrix{Float64} on the simulation result, so a type change there
-        # breaks the whole MCMC path.
+        # TargetData sizes the MCMC solver buffers (Matrix{Float64}) from the observed series,
+        # so a type change here breaks the whole MCMC path.
         for m in all_models()
             traj = solve_model(m, 50.0; rng = StableRNG(2))
             @test traj isa Matrix{Float64}
             @test size(traj, 1) == (m isa Lorenz63Model ? 3 : 1)
+        end
+    end
+
+    @testset "solve_model! fills its buffer exactly as solve_model allocates" begin
+        # create_simulated_data only calls solve_model!, so every model needs it, and it must
+        # write the whole buffer: an unwritten buffer silently simulates zeros.
+        noisy_lorenz = Lorenz63Model(dt_obs = 0.1, process_noise = 0.3, obs_noise = 1.0)
+        models = (all_models()..., noisy_lorenz)
+
+        for m in models
+            expected = solve_model(m, 50.0; rng = StableRNG(8))
+
+            buffer = fill(NaN, size(expected))
+            solve_model!(buffer, m, 50.0; rng = StableRNG(8))
+
+            @test buffer == expected
         end
     end
 

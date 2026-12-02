@@ -82,22 +82,23 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
     loss = 0.0
 
     # n_loss_evals is the number of times to evaluate the loss function on new simulations and average the result to reduce the effect of noise.
-    for _ in 1:options.n_loss_evals
-        Rsim_container = create_simulated_data( model, target, buffers, options, rng )
-
+    Rsim_container_all = create_simulated_data( model, target, buffers, options, rng )
+    for ii in 1:options.n_loss_evals
+        Rsim_container_ii = Rsim_container_all[ii]
         # If the simulation failed (e.g. due to numerical instability) and returned NaNs, we can
         # return -Inf for the likelihood to reject this parameter proposal
-        if isinf( Rsim_container.observations[1] )
+        if isinf( Rsim_container_ii.observations[1] )
             return -Inf
         end
 
-        sim_statistic = calculate_simulated_statistics( target, Rsim_container, summaries, buffers, options )
-        raw_loss = loss_function( sim_statistic, target.obs_mean, target.cov_factorization )
-        loss += scale_loss( loss_function, raw_loss, target )
+        sim_statistic = calculate_simulated_statistics( target, Rsim_container_ii, summaries, buffers, options )
+        loss += loss_function( sim_statistic, target.obs_mean, target.cov_factorization )
     end
+    loss /= options.n_loss_evals
 
-    mean_loss = loss / options.n_loss_evals
-    log_likelihood = -mean_loss
+    # loss = apply_debias( loss, options )
+
+    log_likelihood = -scale_loss( loss_function, loss, target )
 
     return log_likelihood
 end

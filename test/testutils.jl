@@ -10,7 +10,8 @@ using EmpiricalLikelihoodToolbox:
     DataContainer, BufferContainer, MCMCState, ResultsBuffer,
     calculate_diffs, calculate_diffs!, recursive_welford!, regularized_cholesky,
     donsker_covariance, contract, contract!, invcdf, standardize,
-    update_model_parameters, initial_state,
+    update_model_parameters, initial_state, solve_model!, create_simulated_data,
+    calculate_simulated_statistics,
     empcdf_raw, empcdf_raw!, empcdf_kernelsmoothed, empcdf_kernelsmoothed!, resolve_ecdf,
     chamfer_distance, chamfer_distance!,
     _bin_select, _calculate_bin_bounds, create_bins,
@@ -50,7 +51,8 @@ allocated buffers, go through `make_target` instead.
 """
 function make_container(data::AbstractMatrix{Float64}; kwargs...)
     opts = make_options(; N_obs = size(data, 2), kwargs...)
-    return DataContainer(observations = data, options = opts)
+    no_differences = Vector{Matrix{Float64}}(undef, 0)
+    return DataContainer(observations = data, differences = no_differences, options = opts)
 end
 
 """
@@ -91,7 +93,8 @@ function prepare_summary(data::AbstractMatrix{Float64}, stat; dt_obs::Float64 = 
     stats = (stat,)
     diff_orders = map(required_diff_order, stats)
     dc = initialize_datacontainer(data, opts, diff_orders, dt_obs)
-    buffers, dc, len = allocate_buffers(stats, dc, opts, diff_orders)
+    # `data` is not embedded here, so the raw series and the observations are the same matrix
+    buffers, dc, len = allocate_buffers(stats, data, dc, opts, diff_orders)
 
     if hasproperty(stat, :bins) && isnothing(getproperty(stat, :bins))
         stat = create_bins(dc, stat, opts, buffers.index_cache)

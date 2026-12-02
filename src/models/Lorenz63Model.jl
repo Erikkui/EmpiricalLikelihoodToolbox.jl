@@ -79,6 +79,17 @@ The state after time Δ from state `u` for parameters `p = (σ, ρ, β)`: RK4 wi
 end
 
 # Lorenz 63 utilizes solver from DifferentialEquations.jl, or the RK4 state-space version when noise is switched on
+function solve_model!( Rsim, model::Lorenz63Model, t_end::Float64; rng=Random.default_rng(), return_hidden_states=false )
+    if model.process_noise > 0.0 || model.obs_noise > 0.0
+        Rsim .= solve_noisy_lorenz63(model, t_end, rng, return_hidden_states)
+        return Rsim
+    end
+    Rsim .= solve_deterministic_lorenz63(model, t_end, rng)
+    return return_hidden_states ? (Rsim, copy(Rsim)) : Rsim
+end
+
+
+
 function solve_model(model::Lorenz63Model, t_end::Float64; rng=Random.default_rng(), return_hidden_states=false )
     if model.process_noise > 0.0 || model.obs_noise > 0.0
         return solve_noisy_lorenz63(model, t_end, rng, return_hidden_states)

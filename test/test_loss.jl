@@ -143,14 +143,98 @@
                 log_target = evaluate_log_target(params, target, model, opts; rng_seed = seed)
 
                 simulated_model = update_model_parameters(model, params)
-                sim_container = EmpiricalLikelihoodToolbox.create_simulated_data(
+                # One container per loss evaluation; n_loss_evals = 1 here
+                sim_containers = EmpiricalLikelihoodToolbox.create_simulated_data(
                     simulated_model, target, target.buffers, target.options, Xoshiro(seed))
+                @test length(sim_containers) == 1
+                sim_container = sim_containers[1]
                 sim_statistic = EmpiricalLikelihoodToolbox.calculate_simulated_statistics(
                     target, sim_container, target.summary_statistics, target.buffers, target.options)
                 ell = LogLikelihood()(sim_statistic, target.obs_mean, target.cov_factorization)
 
                 @test ell > 0.0
                 @test log_target ≈ -ell / temperature
+            end
+        end
+
+        @testset "GSL with n_loss_evals > 1 scales the mean loss: -mean(ℓ)/T" begin
+            # Each loss evaluation has its own simulation, drawn in sequence from the seeded rng.
+            # The standardization and the 1/T factor are affine, so the mean of the scaled losses
+            # and the scaled mean loss agree; this pins the value either way.
+            seed = UInt64(31)
+            params = [0.0, 1.0]
+            n_evals = 3
+            temperature = 2.0
+            target, _ = make_target(data, StandardECDF(5);
+                                    resampling_type = NoResampling(), training_resamplings = 20,
+                                    n_loss_evals = n_evals,
+                                    inference_method = GSL(loss = LogLikelihood(temperature)))
+            log_target = evaluate_log_target(params, target, model, opts; rng_seed = seed)
+
+            simulated_model = update_model_parameters(model, params)
+            sim_containers = create_simulated_data(
+                simulated_model, target, target.buffers, target.options, Xoshiro(seed))
+            losses = zeros(n_evals)
+            for (ii, sim_container) in enumerate(sim_containers)
+                sim_statistic = calculate_simulated_statistics(
+                    target, sim_container, target.summary_statistics, target.buffers, target.options)
+                losses[ii] = LogLikelihood()(sim_statistic, target.obs_mean, target.cov_factorization)
+            end
+
+            @test length(unique(losses)) == n_evals           # three different simulations
+            @test log_target ≈ -mean(losses) / temperature
+        end
+
+        @testset "a failed simulation gives -Inf" begin
+            # A NaN parameter makes every simulated value NaN: create_simulated_data marks the
+            # buffer with -Inf and GSL rejects the proposal.
+            target, _ = make_target(data, StandardECDF(5);
+                                    resampling_type = NoResampling(), training_resamplings = 20,
+                                    n_loss_evals = 2)
+            nan_params = [NaN, 1.0]
+            @test evaluate_log_target(nan_params, target, model, opts; rng_seed = UInt64(3)) == -Inf
+
+            nan_model = update_model_parameters(model, nan_params)
+            sim_containers = create_simulated_data(
+                nan_model, target, target.buffers, target.options, Xoshiro(3))
+            @test all(c -> all(==(-Inf), c.observations), sim_containers)
+        end
+
+        @testset "create_simulated_data" begin
+            n_evals = 3
+
+            @testset "each evaluation is solve_model followed by the embedding ($etype, $edim)" for
+                    (etype, edim, nrows) in ((:delay, 0, 1), (:delay, 2, 2), (:delay, [1, 2], 3), (:diff, 1, 2))
+                # Guards against a buffer that is never written (zeros) or carries a stale
+                # simulation: the containers must hold exactly what the allocating path computes,
+                # with the simulations drawn in sequence from one rng.
+                target, _ = make_target(data, StandardECDF(5, nrows);
+                                        n_loss_evals = n_evals, training_resamplings = 20,
+                                        embedding_dim = edim, embedding_type = etype)
+                n_obs = target.options.N_obs
+                sim_containers = create_simulated_data(
+                    model, target, target.buffers, target.options, Xoshiro(12))
+
+                reference_rng = Xoshiro(12)
+                for sim_container in sim_containers
+                    raw_simulation = solve_model(model, n_obs * model.dt_obs; rng = reference_rng)
+                    expected = embedding(raw_simulation, edim, etype)
+                    @test sim_container.observations == expected
+                end
+                @test sim_containers[1].observations != sim_containers[2].observations
+            end
+
+            @testset "each evaluation gets the differences of its own simulation" begin
+                target, _ = make_target(data, StandardECDFDiff(5, 1);
+                                        n_loss_evals = n_evals, training_resamplings = 20)
+                sim_containers = create_simulated_data(
+                    model, target, target.buffers, target.options, Xoshiro(13))
+
+                for sim_container in sim_containers
+                    expected = calculate_diffs(sim_container.observations, (1,), model.dt_obs)
+                    @test sim_container.differences[1] ≈ expected[1]
+                end
+                @test sim_containers[1].differences[1] != sim_containers[2].differences[1]
             end
         end
 
