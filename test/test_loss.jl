@@ -222,6 +222,56 @@
             @test log_targets[2][2] ≈ -(mean(cross_losses) - 0.5 * mean(pair_losses)) / temperature
         end
 
+        @testset "the same seed gives the same index sets (common random numbers)" begin
+            # The resampler draws come from a stream derived from the step seed, so two evaluations
+            # with one seed agree also with a length-changing resampler, whatever happened in between.
+            params = [0.0, 1.0]
+            cases = (
+                (StandardECDF(5), GSL(loss = LogLikelihood()), false),
+                (CIL(5), GSL(loss = LogLikelihood()), false),
+                (ChamferDistance(1), GSL(loss = RobustChamfer()), true),
+                (StandardECDF(5), BSL(4), false),
+            )
+            for (stat, method, debias) in cases
+                target, _ = make_target(data, stat; resampling_type = RademacherSplit(), training_resamplings = 20,
+                                        n_loss_evals = method isa BSL ? 1 : 2, apply_debias = debias,
+                                        inference_method = method)
+                first_value = evaluate_log_target(params, target, model, opts; rng_seed = UInt64(5))
+                other_value = evaluate_log_target(params, target, model, opts; rng_seed = UInt64(6))
+                second_value = evaluate_log_target(params, target, model, opts; rng_seed = UInt64(5))
+                @test first_value == second_value
+                @test first_value != other_value
+            end
+        end
+
+        @testset "RobustChamfer with apply_debias: pair term between two simulations" begin
+            # ℓ = (1/R) Σ_r Σ_k ρ_k(x, y_r) − ½ (2/R) Σ_i Σ_k ρ_k(y_{2i-1}, y_{2i}), by hand with chamfer_distance
+            seed = UInt64(47)
+            params = [0.0, 1.0]
+            n_evals = 4
+            temperature = 2.0
+            neighbors = [1, 2]
+
+            target, _ = make_target(data, ChamferDistance(neighbors);
+                                    resampling_type = NoResampling(), training_resamplings = 20,
+                                    n_loss_evals = n_evals, apply_debias = true,
+                                    inference_method = GSL(loss = RobustChamfer(temperature)))
+            log_target = evaluate_log_target(params, target, model, opts; rng_seed = seed)
+
+            simulated_model = update_model_parameters(model, params)
+            sim_containers = create_simulated_data(
+                simulated_model, target, target.buffers, target.options, Xoshiro(seed))
+            cache = target.buffers.index_cache
+            observed = target.data.observations[:, cache]
+            simulations = [container.observations[:, cache] for container in sim_containers]
+
+            cross_losses = [sum(chamfer_distance(observed, simulation, neighbors)) for simulation in simulations]
+            pair_losses = [sum(chamfer_distance(simulations[2 * pair - 1], simulations[2 * pair], neighbors))
+                           for pair in 1:(n_evals ÷ 2)]
+            @test all(>(0.0), pair_losses)
+            @test log_target ≈ -(mean(cross_losses) - 0.5 * mean(pair_losses)) / temperature
+        end
+
         @testset "GSL with apply_debias and standardize: (ℓ − μ/2)/s" begin
             seed = UInt64(43)
             params = [0.0, 1.0]
@@ -289,7 +339,9 @@
                 reference_rng = Xoshiro(12)
                 for sim_container in sim_containers
                     raw_simulation = solve_model(model, n_obs * model.dt_obs; rng = reference_rng)
-                    expected = embedding(raw_simulation, edim, etype)
+                    # the scaling constants are those fitted on the observed cloud
+                    embedded = embedding(raw_simulation, edim, etype)
+                    expected = apply_scaling!(target.options.scaling, embedded)
                     @test sim_container.observations == expected
                 end
                 @test sim_containers[1].observations != sim_containers[2].observations
@@ -309,13 +361,13 @@
             end
         end
 
-        @testset "a length-changing resampler adds unseeded randomness" begin
-            # RademacherSplit resamples through the global RNG, which rng_seed does not control.
+        @testset "a length-changing resampler is controlled by rng_seed" begin
+            # RademacherSplit draws from a stream derived from rng_seed, not from the global RNG.
             target, _ = make_target(data, StandardECDF(5);
                                     resampling_type = RademacherSplit(), training_resamplings = 50)
             seed = UInt64(99)
             vals = [evaluate_log_target([0.0, 1.0], target, model, opts; rng_seed = seed) for _ in 1:5]
-            @test length(unique(vals)) > 1
+            @test length(unique(vals)) == 1
         end
 
         @testset "BSL estimates its covariance from the simulation spread" begin

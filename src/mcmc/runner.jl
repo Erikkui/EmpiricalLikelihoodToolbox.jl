@@ -25,7 +25,8 @@ end
 #   (n_sim × nsteps); 0 × nsteps for GSL and BSL. Used by `abc_post_correct`.
 # - `epsilon_chain`: ABC only, the ε of each step (changes only during ε adaptation); NaN otherwise.
 # - `epsilon`: ABC only, the final (adapted) ε; NaN otherwise.
-struct ResultsBuffer{M<:AbstractMatrix{<:Real}, I1, I2, T}
+# - `sandwich`: the result of `sandwich_adjust` when `MCMCOptions.sandwich_adjust` is set; `nothing` otherwise.
+struct ResultsBuffer{M<:AbstractMatrix{<:Real}, I1, I2, T, SW}
     chain::M
     sschain::Vector{Float64}
     prop_cov::M
@@ -35,6 +36,14 @@ struct ResultsBuffer{M<:AbstractMatrix{<:Real}, I1, I2, T}
     distance_chain::Matrix{Float64}
     epsilon_chain::Vector{Float64}
     epsilon::Float64
+    sandwich::SW
+end
+
+# Results without a sandwich adjustment.
+function ResultsBuffer( chain, sschain, prop_cov, current_iter, acceptance, stuck_kicks,
+                        distance_chain, epsilon_chain, epsilon )
+    return ResultsBuffer( chain, sschain, prop_cov, current_iter, acceptance, stuck_kicks,
+                          distance_chain, epsilon_chain, epsilon, nothing )
 end
 
 # Results without ABC fields (GSL and BSL layout).
@@ -180,6 +189,12 @@ function mcmcrun( target::TargetData, mcmc_options::MCMCOptions )
 
     results_buffers = allocate_results( method, model, chain_length, n_stages )
 
+    # Fail before sampling if the sandwich adjustment cannot run on this target
+    if mcmc_options.sandwich_adjust
+        _check_sandwich_options( target, mcmc_options )
+    end
+
+    local results, state
     try
         results = MCMCRun( target, model, run_context, mcmc_options, results_buffers )
         results = finalize_results( results, method, inference_state, results.current_iter[] )
@@ -192,8 +207,6 @@ function mcmcrun( target::TargetData, mcmc_options::MCMCOptions )
         println("MCMC completed")
         println("Acceptance rate: ", acceptance_print, "%")
         println( "Stuck kicks: ", stuck_print_percentage, "%\n")
-
-        return results, state
     catch err
         last_successful_step = results_buffers.current_iter[]
         results = finalize_results( results_buffers, method, inference_state, last_successful_step )
@@ -205,4 +218,24 @@ function mcmcrun( target::TargetData, mcmc_options::MCMCOptions )
 
         return results, state
     end
+
+    # Outside the try: an error in the adjustment must not be reported as a failed chain
+    if mcmc_options.sandwich_adjust
+        sandwich = sandwich_adjust( results, target; burnin = mcmc_options.sandwich_burnin )
+        results = @set results.sandwich = sandwich
+        println( "Sandwich adjustment: T_cal = ", round( sandwich.T_cal, sigdigits = 3 ),
+                 ", scale factors ", round.( sandwich.scale_factors, digits = 3 ), "\n" )
+    end
+
+    return results, state
+end
+
+# The sandwich flag needs a GSL target and a burn-in that leaves samples.
+function _check_sandwich_options( target, mcmc_options )
+    _check_sandwich_target( target )
+    burnin = mcmc_options.sandwich_burnin
+    if !( 0 <= burnin <= mcmc_options.nsteps - 2 )
+        throw( ArgumentError( "sandwich_burnin must leave at least two samples: got $(burnin) for nsteps = $(mcmc_options.nsteps)." ) )
+    end
+    return nothing
 end

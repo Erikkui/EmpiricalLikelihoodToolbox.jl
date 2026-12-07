@@ -73,9 +73,8 @@ end
 # over the same fixed indices) - the resulting spread is degenerate (zero variance), so
 # standardization is meaningless and disallowed under NoResampling.
 #
-# apply_debias pairs the n_loss_evals simulations, so it needs an even number of at least 2. The
-# RobustChamfer loss sums a two-cloud summary S(x, y) and ignores its second argument, so its pair
-# term would be ρ(x, y), not the ρ(y, y′) between two simulations that the correction needs.
+# apply_debias pairs the n_loss_evals simulations, so it needs an even number of at least 2. Which
+# summaries the RobustChamfer correction accepts is checked in TargetData (_check_debias_summaries).
 function check_method_options( gsl::GSL, options )
     if options.resampling_type isa NoResampling && options.standardize
         throw( ArgumentError( "standardize=true is not supported with NoResampling (no variability to standardize against)." ) )
@@ -84,9 +83,6 @@ function check_method_options( gsl::GSL, options )
         n_loss_evals = options.n_loss_evals
         if n_loss_evals < 2 || isodd( n_loss_evals )
             throw( ArgumentError( "apply_debias=true needs an even n_loss_evals ≥ 2 (the simulations are paired), got $(n_loss_evals)." ) )
-        end
-        if gsl.loss isa RobustChamfer
-            throw( ArgumentError( "apply_debias=true is not supported with the RobustChamfer loss (its pair term would compare the observed data with a simulation, not two simulations)." ) )
         end
     end
     return nothing
@@ -105,6 +101,9 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
 
     loss = 0.0
 
+    # Index sets from their own stream, derived from the step seed (common random numbers)
+    resampler_rng = _resampler_rng( rng )
+
     # n_loss_evals is the number of times to evaluate the loss function on new simulations and average the result to reduce the effect of noise.
     Rsim_container_all = create_simulated_data( model, target, buffers, options, rng )
     for ii in 1:options.n_loss_evals
@@ -115,7 +114,7 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
             return -Inf
         end
 
-        sim_statistic = calculate_simulated_statistics( target, Rsim_container_ii, summaries, buffers, options )
+        sim_statistic = calculate_simulated_statistics( target, Rsim_container_ii, summaries, buffers, options, resampler_rng )
         loss += loss_function( sim_statistic, target.obs_mean, target.cov_factorization )
 
         # sim_statistic is a shared buffer, overwritten by the next evaluation: keep a copy
@@ -125,7 +124,7 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
     end
     loss /= options.n_loss_evals
 
-    loss = apply_debias( loss, buffers.method_buffer, loss_function, target )
+    loss = apply_debias( loss, buffers.method_buffer, loss_function, target, resampler_rng )
 
     log_likelihood = -scale_loss( loss_function, loss, target )
 

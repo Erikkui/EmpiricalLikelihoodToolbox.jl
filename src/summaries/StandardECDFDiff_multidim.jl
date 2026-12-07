@@ -13,6 +13,8 @@ Constructed through [`StandardECDFDiff`](@ref) with three arguments, which retur
 
 # Fields
 - `bins::B`: One vector of bin edges per dimension. If `nothing`, calculated from each row of the differences.
+- `bandwidths::BW`: One kernel bandwidth per dimension (used with `ecdf_calculation_type = :kernel_smoothed`),
+  fixed by `TargetData` from the observed data. `nothing` until then.
 - `nbin::Int`: The number of bins per dimension.
 - `ndim::Int`: The number of data dimensions (rows) summarized.
 - `diff_order::Int`: How many times to differentiate. `1` is the first derivative.
@@ -26,8 +28,9 @@ stat = StandardECDFDiff(10, 3, 1)   # 3 dimensions, first derivative, summary_le
 
 See also [`StandardECDFDiff`](@ref), [`StandardECDFMultiDimensional`](@ref).
 """
-struct StandardECDFDiffMultiDimensional{B} <: StandardECDFSummary
+struct StandardECDFDiffMultiDimensional{B, BW} <: StandardECDFSummary
     bins::B
+    bandwidths::BW
     nbin::Int
     ndim::Int
     diff_order::Int
@@ -37,9 +40,9 @@ end
 
 function StandardECDFDiff( nbin::Int, ndim::Int, diff_order::Int )
     if ndim < 2
-        return with_name( StandardECDFDiff( nothing, nbin, diff_order, nbin, "" ) )
+        return with_name( StandardECDFDiff( nothing, nothing, nbin, diff_order, nbin, "" ) )
     else
-        return with_name( StandardECDFDiffMultiDimensional( nothing, nbin, ndim, diff_order, ndim*nbin, "" ) )
+        return with_name( StandardECDFDiffMultiDimensional( nothing, nothing, nbin, ndim, diff_order, ndim*nbin, "" ) )
     end
 end
 
@@ -67,7 +70,8 @@ function calculate_summary_statistic!(  # To be used in target and bin initializ
         end_ind = start_ind + summary_statistic.nbin - 1
 
         ecdf_view_out = @view view_out[ start_ind:end_ind ]
-        empcdf!( ecdf_view_out, row, nbins, bins[ii] )
+        bandwidth = _bandwidth( summary_statistic.bandwidths, ii )
+        empcdf!( ecdf_view_out, row, nbins, bins[ii], bandwidth )
 
         start_ind += summary_statistic.nbin
     end
@@ -98,7 +102,8 @@ function calculate_summary_statistic!(  # To be used in MCMC
         end_ind = start_ind + summary_statistic.nbin - 1
 
         ecdf_view_out = @view view_out[ start_ind:end_ind ]
-        empcdf!( ecdf_view_out, row, nbins, bins[ii] )
+        bandwidth = _bandwidth( summary_statistic.bandwidths, ii )
+        empcdf!( ecdf_view_out, row, nbins, bins[ii], bandwidth )
 
         start_ind += summary_statistic.nbin
     end

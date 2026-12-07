@@ -11,7 +11,9 @@ two-set summary actually measures, not just how noisy it is.
 
 Every resampler is a callable struct implementing three methods:
 
-- `(sampler)(data::DataContainer, options::MethodsOptions, index_cache) -> (x_inds, y_inds)`
+- `(sampler)(data::DataContainer, options::MethodsOptions, index_cache, rng = Random.default_rng()) -> (x_inds, y_inds)`
+  — all random draws come from `rng`. During MCMC, GSL and BSL pass a stream derived from the step's
+  seed (`_resampler_rng`), so current and proposal get the same draws (common random numbers).
 - `get_index_size(sampler, data, options) -> Int` — how many indices the cache should hold.
 - `resample_sizes(sampler, ndata::Int) -> (nx, ny)` — the lengths the call above will return.
 
@@ -51,9 +53,9 @@ abstract type LengthChangingSampler <: AbstractResampler end
 
 Split the indices into two random halves. This is the default `resampling_type`.
 
-The index cache is shuffled and cut in the middle: `x` gets `div(n, 2)` indices and `y` gets the
-rest, so the two sets are disjoint and together cover every index. With an odd `n` the `y` set is
-one longer.
+The index cache is shuffled and cut in the middle: `x` gets the first `h = div(n, 2)` indices and `y`
+the next `h`, so the two sets are disjoint and of equal size. With an odd `n` the last shuffled index
+is dropped, as in the half-splits of the draft (every point is equally likely to be dropped).
 
 Randomly reshuffling destroys temporal ordering, so for time series where that ordering matters use
 [`ContiguousBlockSplit`](@ref) or [`MovingBlockBootstrap`](@ref) instead.
@@ -70,15 +72,18 @@ resampler = RademacherSplit()
 """
 struct RademacherSplit <: LengthChangingSampler end
 
-function (RS::RademacherSplit)( data::DataContainer, options::MethodsOptions, index_cache )
+function (RS::RademacherSplit)( data::DataContainer, options::MethodsOptions, index_cache,
+                                rng::AbstractRNG = Random.default_rng() )
     ntot = length( index_cache )
     ntot_half = div( ntot, 2 )
-    shuffle!( index_cache )
+
+    # Sort first: the cache is shuffled in place, so without this the split would depend on earlier
+    # calls and not only on rng (common random numbers need the same split for the same seed)
+    sort!( index_cache )
+    shuffle!( rng, index_cache )
 
     x_inds = @view index_cache[ 1:ntot_half ]
-    y_inds = @view index_cache[ (ntot_half+1):end ]
-    # x = @view data[ :, x_inds ]
-    # y = @view data[ :, y_inds ]
+    y_inds = @view index_cache[ (ntot_half+1):(2*ntot_half) ]
 
     return x_inds, y_inds
 end
@@ -92,7 +97,7 @@ function resample_sizes(
     ndata::Int
 )
     nx = div(ndata, 2)
-    ny = ndata - nx
+    ny = nx
     return nx, ny
 end
 
@@ -124,13 +129,14 @@ Base.@kwdef struct ContiguousBlockSplit <: LengthChangingSampler
     timeseries_block_size::Int = 100
 end
 
-function (RS::ContiguousBlockSplit)( data::DataContainer, options::MethodsOptions, index_cache )
+function (RS::ContiguousBlockSplit)( data::DataContainer, options::MethodsOptions, index_cache,
+                                     rng::AbstractRNG = Random.default_rng() )
     block_size = RS.timeseries_block_size
 
     ndata = length( index_cache )
     last_start_ind = ndata - block_size + 1
 
-    start_ind = rand( 1:last_start_ind )
+    start_ind = rand( rng, 1:last_start_ind )
     end_ind = start_ind + block_size - 1
 
     x_inds = @view index_cache[ start_ind:end_ind ]
@@ -208,7 +214,8 @@ resampler = NoResampling()
 """
 struct NoResampling <: LengthPreservingSampler end
 
-function (RS::NoResampling)( data::DataContainer, options::MethodsOptions, index_cache )
+function (RS::NoResampling)( data::DataContainer, options::MethodsOptions, index_cache,
+                             rng::AbstractRNG = Random.default_rng() )
     return index_cache, index_cache
 end
 
@@ -241,11 +248,12 @@ resampler = StandardBootstrap()
 """
 struct StandardBootstrap <: LengthPreservingSampler end
 
-function (RS::StandardBootstrap)( data::DataContainer, options::MethodsOptions, index_cache )
+function (RS::StandardBootstrap)( data::DataContainer, options::MethodsOptions, index_cache,
+                                  rng::AbstractRNG = Random.default_rng() )
     ntot = length( index_cache )
 
-    x_inds = rand( index_cache, ntot )
-    y_inds = rand( index_cache, ntot )
+    x_inds = rand( rng, index_cache, ntot )
+    y_inds = rand( rng, index_cache, ntot )
 
     return x_inds, y_inds
 end
@@ -299,24 +307,25 @@ Base.@kwdef struct MovingBlockBootstrap <: LengthPreservingSampler
     block_size::Int = 10
 end
 
-function (RS::MovingBlockBootstrap)( data::DataContainer, options::MethodsOptions, index_cache )
+function (RS::MovingBlockBootstrap)( data::DataContainer, options::MethodsOptions, index_cache,
+                                     rng::AbstractRNG = Random.default_rng() )
     ndata = length( index_cache )
 
     x_inds = Vector{Int}( undef, ndata )
     y_inds = Vector{Int}( undef, ndata )
-    _fill_moving_block_bootstrap!( x_inds, index_cache, RS.block_size )
-    _fill_moving_block_bootstrap!( y_inds, index_cache, RS.block_size )
+    _fill_moving_block_bootstrap!( x_inds, index_cache, RS.block_size, rng )
+    _fill_moving_block_bootstrap!( y_inds, index_cache, RS.block_size, rng )
 
     return x_inds, y_inds
 end
 
-function _fill_moving_block_bootstrap!( out::Vector{Int}, index_cache, block_size::Int )
+function _fill_moving_block_bootstrap!( out::Vector{Int}, index_cache, block_size::Int, rng::AbstractRNG )
     ndata = length( index_cache )
     last_start_ind = ndata - block_size + 1
 
     pos = 1
     while pos <= ndata
-        start_ind = rand( 1:last_start_ind )
+        start_ind = rand( rng, 1:last_start_ind )
         len = min( block_size, ndata - pos + 1 )
         @views out[ pos:pos+len-1 ] .= index_cache[ start_ind:start_ind+len-1 ]
         pos += len

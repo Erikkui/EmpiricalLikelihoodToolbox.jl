@@ -70,7 +70,7 @@ _loss_string( loss ) = string( loss )
 # simulated summary at θ: the correction removes the simulator variance term, which otherwise makes
 # under-dispersed simulators look better. Runs before standardization; TargetData halves the
 # training mean for it.
-function apply_debias( loss, sim_statistics, loss_function, target )
+function apply_debias( loss, sim_statistics, loss_function, target, rng::AbstractRNG = Random.default_rng() )
     if !target.options.apply_debias
         return loss
     end
@@ -78,12 +78,53 @@ function apply_debias( loss, sim_statistics, loss_function, target )
     n_pairs = size( sim_statistics, 2 ) / 2 |> Int
     pair_sum = 0.0
     for pair in 1:n_pairs
-        statistic_odd = @view sim_statistics[ :, 2*pair - 1 ]
-        statistic_even = @view sim_statistics[ :, 2*pair ]
-        pair_sum += loss_function( statistic_odd, statistic_even, target.cov_factorization )
+        pair_sum += pair_loss( loss_function, sim_statistics, pair, target, rng )
     end
 
     pair_mean = pair_sum / n_pairs
     debiased_loss = loss - 0.5*pair_mean
     return debiased_loss
+end
+
+# Pair term of the correction for a loss that compares a summary with a reference (eg.
+# LogLikelihood): the loss between the summaries of simulations 2i-1 and 2i (draft eq. 9).
+function pair_loss( loss_function, sim_statistics, pair, target, rng )
+    statistic_odd = @view sim_statistics[ :, 2*pair - 1 ]
+    statistic_even = @view sim_statistics[ :, 2*pair ]
+    value = loss_function( statistic_odd, statistic_even, target.cov_factorization )
+    return value
+end
+
+# Pair term for RobustChamfer: its summary already compares two clouds and the loss sums it, so the
+# pair term is Σ_k ρ_k( y_{2i-1}, y_{2i} ), the summary computed between the two simulations
+# themselves (two-container form; TargetData checks that every summary has it). The index sets are
+# chosen as in calculate_simulated_statistics. Uses buffers.simulation_statistic, free after the
+# cross term.
+function pair_loss( loss_function::RobustChamfer, sim_statistics, pair, target, rng )
+    buffers = target.buffers
+    options = target.options
+    summaries = target.summary_statistics
+    resampler = options.resampling_type
+    n_summaries = options.n_summaries
+    index_cache = buffers.index_cache
+    resample_buffer = buffers.mcmc_buffer
+    pair_statistic = buffers.simulation_statistic
+
+    simulation_odd = buffers.simulation_containers[ 2*pair - 1 ]
+    simulation_even = buffers.simulation_containers[ 2*pair ]
+
+    if n_summaries <= 1 && isa( resampler, LengthPreservingSampler )
+        view_in = @view resample_buffer[ :, 1 ]
+        summaries( view_in, index_cache, index_cache, simulation_odd, simulation_even, buffers )
+    else
+        for ii in 1:n_summaries
+            view_in = @view resample_buffer[ :, ii ]
+            x_inds, y_inds = resampler( target.data, options, index_cache, rng )
+            summaries( view_in, x_inds, y_inds, simulation_odd, simulation_even, buffers )
+        end
+    end
+    mean!( pair_statistic, resample_buffer )
+
+    value = loss_function( pair_statistic, target.obs_mean, target.cov_factorization )
+    return value
 end

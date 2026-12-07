@@ -25,9 +25,12 @@ module EmpiricalLikelihoodToolbox
     # Resamplers and container
     export StandardBootstrap, RademacherSplit, ContiguousBlockSplit, NoResampling, MovingBlockBootstrap, MethodsOptions, TargetData
 
+    # Point scaling of the clouds
+    export AbstractPointScaling, NoScaling, RobustScaling
+
     # Inference methods
     export GSL, BSL, ABC, UniformKernel, GaussianKernel, EpanechnikovKernel, pilot_simulations, simulate_distance
-    export EpsilonAdaptation, abc_post_correct
+    export EpsilonAdaptation, abc_post_correct, sandwich_adjust
 
     # ABC rejection and ABC-SMC
     export abc_rejection, abc_smc, ABCSMCOptions
@@ -45,6 +48,7 @@ module EmpiricalLikelihoodToolbox
     export AbstractSummaryStatistic, AbstractSimulationModel, AbstractECDFSummary, AbstractChamferSummary, AbstractInferenceMethod
 
     include("core_types.jl")
+    include("utils/scaling.jl")
     include("utils/utils.jl")
     include("utils/chi2_test.jl")
 
@@ -81,6 +85,7 @@ module EmpiricalLikelihoodToolbox
     include("mcmc/AM.jl")
     include("mcmc/DRAM.jl")
     include("mcmc/runner.jl")
+    include("inference/sandwich.jl")
 
     include("abc/rejection.jl")
     include("abc/smc.jl")

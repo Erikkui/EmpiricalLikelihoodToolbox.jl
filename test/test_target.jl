@@ -100,7 +100,8 @@
             series = wiggly(40)
             target, _ = make_target(series, StandardECDFDiff(5, 1), StandardECDFDiff(5, 2);
                                     model = NormalModel(dt_obs = 0.5))
-            expected = calculate_diffs(series, (1, 2), 0.5)
+            scaled_series = apply_scaling!(target.options.scaling, copy(series))
+            expected = calculate_diffs(scaled_series, (1, 2), 0.5)
             @test target.model.dt_obs == 0.5
             @test target.data.differences[1] ≈ expected[1]
             @test target.data.differences[2] ≈ expected[2]

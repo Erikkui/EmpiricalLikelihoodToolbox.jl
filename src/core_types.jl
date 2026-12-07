@@ -22,7 +22,7 @@ with_name( stat ) = @set stat.name = generate_stat_name( stat )
 
 # Container structs
 #------------Main options struct
-Base.@kwdef struct MethodsOptions{R, F, E, IM}
+Base.@kwdef struct MethodsOptions{R, F, E, IM, SC}
     axis_uniform::Symbol = :xax
     covariance_type::Symbol = :cov
     bins_resamplings::Int = 40
@@ -41,6 +41,7 @@ Base.@kwdef struct MethodsOptions{R, F, E, IM}
     embedding_type::Symbol = :delay    # :delay, :diff
     inference_method::IM = GSL()
     apply_debias::Bool = false
+    scaling::SC = RobustScaling()    # point scaling of the clouds (src/utils/scaling.jl); fitted by TargetData
 end
 
 #------------Buffer container for non-allocating in-place computations
@@ -101,6 +102,8 @@ Base.@kwdef struct MCMCOptions{A, G, F}
     loss_function::F = nothing
     likelihood_noise_scale::Float64 = 0.0
     early_rejection::Bool = true
+    sandwich_adjust::Bool = false    # mcmcrun calls sandwich_adjust after sampling (GSL only)
+    sandwich_burnin::Int = 0         # samples dropped before the sandwich adjustment
 end
 
 #------------MCMC target

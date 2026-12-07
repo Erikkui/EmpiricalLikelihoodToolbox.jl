@@ -14,6 +14,8 @@ cache.
 # Fields
 - `bins::B`: The bin edges for the ECDF. If `nothing`, the bins are calculated from the differences of the data
   (the same series the ECDF is evaluated on), not from the raw data.
+- `bandwidths::BW`: The kernel bandwidth of the ECDF (used with `ecdf_calculation_type = :kernel_smoothed`),
+  fixed by `TargetData` from the observed differences. `nothing` until then.
 - `nbin::Int`: The number of bins for the ECDF. Mandatory if `bins` is `nothing`.
 - `diff_order::Int`: How many times to differentiate. `1` is the first derivative.
 - `summary_length::Int`: The length of the summary statistic vector, equal to `nbin`.
@@ -27,8 +29,9 @@ stat = StandardECDFDiff(10, 2)   # 10 bins, second derivative
 
 See also [`StandardECDF`](@ref), [`CILDiff`](@ref).
 """
-struct StandardECDFDiff{B} <: StandardECDFSummary
+struct StandardECDFDiff{B, BW} <: StandardECDFSummary
     bins::B
+    bandwidths::BW
     nbin::Int
     diff_order::Int
     summary_length::Int
@@ -36,12 +39,12 @@ struct StandardECDFDiff{B} <: StandardECDFSummary
 end
 
 function StandardECDFDiff( nbin::Int, diff_order::Int )
-    return with_name( StandardECDFDiff( nothing, nbin, diff_order, nbin, "" ) )
+    return with_name( StandardECDFDiff( nothing, nothing, nbin, diff_order, nbin, "" ) )
 end
 
 function StandardECDFDiff( bins::AbstractVector{<:Real}, diff_order::Int )
     bins_vec = collect( vec(bins) )
-    return with_name( StandardECDFDiff( [bins_vec], length(bins_vec), diff_order, length(bins_vec), "" ) )
+    return with_name( StandardECDFDiff( [bins_vec], nothing, length(bins_vec), diff_order, length(bins_vec), "" ) )
 end
 
 function calculate_summary_statistic!(  # To be used in target and bin initialization
@@ -61,7 +64,8 @@ function calculate_summary_statistic!(  # To be used in target and bin initializ
 
     data_X = @view data.differences[ diff_order ][ :, x_inds ]
 
-    empcdf!( view_out, data_X, nbins, bins )
+    bandwidth = _bandwidth( summary_statistic.bandwidths, 1 )
+    empcdf!( view_out, data_X, nbins, bins, bandwidth )
     return nothing
 end
 
@@ -83,7 +87,8 @@ function calculate_summary_statistic!(  # To be used in MCMC
     Rsim_diff = sim_data_all.differences[ diff_order ]
 
     data_X = @view Rsim_diff[ :, x_inds ]
-    empcdf!( view_out, data_X, nbins, bins )
+    bandwidth = _bandwidth( summary_statistic.bandwidths, 1 )
+    empcdf!( view_out, data_X, nbins, bins, bandwidth )
 
     return nothing
 end

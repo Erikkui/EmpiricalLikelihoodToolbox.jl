@@ -124,6 +124,26 @@ function _check_priors(priors, model::AbstractSimulationModel)
     end
 end
 
+# Log-uniform bins need positive values; a centring scaling makes coordinates negative.
+function _check_scaling_options(options::MethodsOptions)
+    if options.axis_uniform == :log && !(options.scaling isa NoScaling)
+        throw(ArgumentError("axis_uniform = :log needs scaling = NoScaling() (the point scaling centres the data, so coordinates become negative)."))
+    end
+    return nothing
+end
+
+# RobustChamfer sums its summary, so its correction needs ρ( y, y′ ) between two simulations: only
+# the Chamfer summaries are both a distance and have the two-container form.
+function _check_debias_summaries(options::MethodsOptions, statistics)
+    method = options.inference_method
+    if options.apply_debias && hasproperty(method, :loss) && method.loss isa RobustChamfer
+        if !all(stat -> stat isa Union{ChamferDistance, ChamferDistanceDiff}, statistics)
+            throw(ArgumentError("apply_debias=true with the RobustChamfer loss needs every summary to be a ChamferDistance or ChamferDistanceDiff (the pair term is the summed distance between two simulations)."))
+        end
+    end
+    return nothing
+end
+
 # The observed series fixes the length of every simulation. Any N_obs passed in the options must agree.
 function _set_n_obs(options::MethodsOptions, data)
     N_obs = size(data, 2)
@@ -154,9 +174,18 @@ function TargetData(
     diff_orders = map(required_diff_order, statistics)
 
     check_method_options(options.inference_method, options)
+    _check_debias_summaries(options, statistics)
     _check_priors(priors, model)  # Only warning if some priors are missing
     options = _set_n_obs(options, data)
     observations = embedding(data, options.embedding_dim, options.embedding_type)
+
+    # Point scaling: fitted once on the embedded observed cloud, then applied to it and (in
+    # create_simulated_data) to every simulation, before differences, bins and summaries. A copy,
+    # because embedding_dim = 0 returns the user's matrix.
+    _check_scaling_options(options)
+    fitted_scaling = fit_scaling(options.scaling, observations)
+    observations = apply_scaling!(fitted_scaling, copy(observations))
+    options = @set options.scaling = fitted_scaling
 
     # Create DataContainer. The observed data's differences use the model's dt_obs, the same step
     # create_simulated_data uses for the simulated data's differences.

@@ -122,7 +122,10 @@
                                   embedding_dim = edim, embedding_type = etype)
             target, _ = TargetData(truth, JointSummaryStatistics(StandardECDF(5, nrows)), opts, model)
 
-            @test target.data.observations == embedding(truth, edim, etype)
+            # ... and then the point scaling fitted on that embedded cloud
+            embedded = embedding(truth, edim, etype)
+            expected = apply_scaling!(fit_scaling(RobustScaling(), embedded), copy(embedded))
+            @test target.data.observations == expected
             @test target.options.N_obs == N
             @test target.options.effective_N_obs == N - maximum(edim)
 

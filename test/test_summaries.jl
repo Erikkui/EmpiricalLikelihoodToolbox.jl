@@ -289,7 +289,7 @@
     end
 
     @testset "show prints a compact constructor-like form" begin
-        @test string(StandardECDF(5)) == "StandardECDF(-, 5, 5)"
+        @test string(StandardECDF(5)) == "StandardECDF(-, -, 5, 5)"
         @test occursin("CumulativeSum", string(CumulativeSum(3)))
     end
 end

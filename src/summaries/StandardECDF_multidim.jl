@@ -14,6 +14,8 @@ code path.
 
 # Fields
 - `bins::B`: One vector of bin edges per dimension. If `nothing`, calculated from the data.
+- `bandwidths::BW`: One kernel bandwidth per dimension (used with `ecdf_calculation_type = :kernel_smoothed`),
+  fixed by `TargetData` from the observed data. `nothing` until then.
 - `nbin::Int`: The number of bins per dimension.
 - `ndim::Int`: The number of data dimensions (rows) summarized.
 - `summary_length::Int`: The length of the summary statistic vector, equal to `ndim * nbin`.
@@ -27,8 +29,9 @@ stat = StandardECDF(10, 1)   # falls back to a plain StandardECDF
 
 See also [`StandardECDF`](@ref), [`StandardECDFDiffMultiDimensional`](@ref).
 """
-struct StandardECDFMultiDimensional{B} <: StandardECDFSummary
+struct StandardECDFMultiDimensional{B, BW} <: StandardECDFSummary
     bins::B
+    bandwidths::BW
     nbin::Int
     ndim::Int
     summary_length::Int
@@ -37,9 +40,9 @@ end
 
 function StandardECDF( nbin::Int, ndim::Int )
     if ndim < 2
-        return with_name( StandardECDF( nothing, nbin, nbin, "" ) )
+        return with_name( StandardECDF( nothing, nothing, nbin, nbin, "" ) )
     else
-        return with_name( StandardECDFMultiDimensional( nothing, nbin, ndim, ndim*nbin, "" ) )
+        return with_name( StandardECDFMultiDimensional( nothing, nothing, nbin, ndim, ndim*nbin, "" ) )
     end
 end
 
@@ -65,7 +68,8 @@ function calculate_summary_statistic!(  # To be used in target and bin initializ
         end_ind = start_ind + summary_statistic.nbin - 1
 
         ecdf_view_out = @view view_out[ start_ind:end_ind ]
-        empcdf!( ecdf_view_out, row, nbins, bins[ii] )
+        bandwidth = _bandwidth( summary_statistic.bandwidths, ii )
+        empcdf!( ecdf_view_out, row, nbins, bins[ii], bandwidth )
 
         start_ind += summary_statistic.nbin
     end
@@ -97,7 +101,8 @@ function calculate_summary_statistic!(  # To be used in MCMC
         end_ind = start_ind + summary_statistic.nbin - 1
 
         ecdf_view_out = @view view_out[ start_ind:end_ind ]
-        empcdf!( ecdf_view_out, row, nbins, bins[ii] )
+        bandwidth = _bandwidth( summary_statistic.bandwidths, ii )
+        empcdf!( ecdf_view_out, row, nbins, bins[ii], bandwidth )
 
         start_ind += summary_statistic.nbin
     end

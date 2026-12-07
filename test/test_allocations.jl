@@ -25,8 +25,9 @@ end
 
     @testset "GSL, StandardECDF" begin
         target, _ = make_target( data, StandardECDF( 10 ); resampling_type = resampler, model = model )
-        # 17 measured on Julia 1.13, was 55 before the allocation fixes
-        @test step_allocation_count( target, mcmc_options ) <= 25
+        # 17 measured on Julia 1.13, was 55 before the allocation fixes. +2 since 2026-12: the
+        # resampler stream derived from the step seed (_resampler_rng: copy + Xoshiro per evaluation)
+        @test step_allocation_count( target, mcmc_options ) <= 28
     end
 
     @testset "GSL, StandardECDF, apply_debias" begin

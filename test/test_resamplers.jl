@@ -36,10 +36,17 @@
         cache = collect(1:ndata)
         x, y = RademacherSplit()(dc, dc.options, cache)
 
-        @test length(x) == div(ndata, 2)
-        @test length(y) == ndata - div(ndata, 2)
-        @test isempty(intersect(x, y))                  # a 50/50 split, no overlap
-        @test sort(vcat(collect(x), collect(y))) == 1:ndata   # and it covers everything
+        # Odd n: two disjoint halves of h = div(n, 2) points, one point dropped (as in the draft)
+        half = div(ndata, 2)
+        @test length(x) == half
+        @test length(y) == half
+        @test isempty(intersect(x, y))
+        @test length(union(x, y)) == 2 * half
+        @test issubset(union(x, y), 1:ndata)
+
+        even_cache = collect(1:20)
+        x_even, y_even = RademacherSplit()(dc, dc.options, even_cache)
+        @test sort(vcat(collect(x_even), collect(y_even))) == 1:20   # even n: covers everything
 
         @testset "shuffles the cache in place and returns views into it" begin
             # Live footgun: a second call rewrites the arrays a previous call handed back.

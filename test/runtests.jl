@@ -9,6 +9,7 @@ include("testutils.jl")
 
     # Phase 2 -- component contracts
     include("test_resamplers.jl")
+    include("test_scaling.jl")
     include("test_models.jl")
     include("test_priors.jl")
     include("test_summaries.jl")
@@ -21,6 +22,7 @@ include("testutils.jl")
     include("test_abc_mcmc.jl")
     include("test_abc_smc.jl")
     include("test_mcmc.jl")
+    include("test_sandwich.jl")
     include("test_integration.jl")
     include("test_allocations.jl")
 

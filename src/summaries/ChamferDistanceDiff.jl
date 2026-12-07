@@ -41,6 +41,30 @@ function ChamferDistanceDiff( neighbors::AbstractVector{<:Int}, diff_order::Int 
     return with_name( ChamferDistanceDiff( collect(vec(neighbors)), maximum(neighbors), diff_order, length(neighbors), nothing, "" ) )
 end
 
+# Two-container form: the "x" set from data_A, the "y" set from data_B. Training passes the observed data twice,
+# MCMC the observed data and a simulation; the energy-score correction passes two simulations.
+function calculate_summary_statistic!(
+    view_out::AbstractVector{Float64},
+    summary_statistic::ChamferDistanceDiff,
+    x_inds::AbstractVector{<:Integer},
+    y_inds::AbstractVector{<:Integer},
+    data_A::DataContainer,
+    data_B::DataContainer,
+    buffers::BufferContainer )
+
+    diff_order = summary_statistic.diff_order
+    stat_buffers = summary_statistic.buffer
+
+    data_X = @view data_A.differences[ diff_order ][ :, x_inds ]
+    data_Y = @view data_B.differences[ diff_order ][ :, y_inds ]
+
+    kvals = summary_statistic.neighbors
+
+    chamfer_distance!( view_out, stat_buffers, data_X, data_Y, kvals )
+
+    return nothing
+end
+
 function calculate_summary_statistic!(  # To be used in target and bin initialization
     view_out::AbstractVector{Float64},
     summary_statistic::ChamferDistanceDiff,
@@ -49,16 +73,7 @@ function calculate_summary_statistic!(  # To be used in target and bin initializ
     data::DataContainer,
     buffers::BufferContainer )
 
-    diff_order = summary_statistic.diff_order
-    stat_buffers = summary_statistic.buffer
-
-    data_X = @view data.differences[ diff_order ][ :, x_inds ]
-    data_Y = @view data.differences[ diff_order ][ :, y_inds ]
-
-    kvals = summary_statistic.neighbors
-
-    chamfer_distance!( view_out, stat_buffers, data_X, data_Y, kvals )
-
+    calculate_summary_statistic!( view_out, summary_statistic, x_inds, y_inds, data, data, buffers )
     return nothing
 end
 
@@ -71,16 +86,7 @@ function calculate_summary_statistic!(  # To be used in MCMC
     sim_data_all::DataContainer,
     buffers::BufferContainer )
 
-    diff_order = summary_statistic.diff_order
-    stat_buffers = summary_statistic.buffer
-
-    data_X = @view target.data.differences[ diff_order ][ :, x_inds ]
-    Rsim = @view sim_data_all.differences[ diff_order ][ :, y_inds ]
-
-    kvals = summary_statistic.neighbors
-
-    chamfer_distance!( view_out, stat_buffers, data_X, Rsim, kvals )
-
+    calculate_summary_statistic!( view_out, summary_statistic, x_inds, y_inds, target.data, sim_data_all, buffers )
     return nothing
 end
 

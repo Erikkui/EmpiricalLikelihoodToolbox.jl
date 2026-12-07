@@ -253,4 +253,91 @@
             end
         end
     end
+    @testset "fixed kernel bandwidth" begin
+        data = wiggly(120)
+        n_obs = size(data, 2)
+
+        @testset "NaN recomputes Silverman per cloud; a finite bandwidth is used as given" begin
+            values = vec(data)
+            bins = collect(range(-3.0, 3.0, length = 7))
+            h_cloud = 1.06 * (std(values, corrected = false) + 1e-12) * n_obs^(-1 / 5) + 1e-12
+            @test silverman_bandwidth(values, n_obs) ≈ h_cloud
+
+            out_nan = zeros(7)
+            out_hand = zeros(7)
+            empcdf_kernelsmoothed!(out_nan, values, 7, bins)
+            empcdf_kernelsmoothed!(out_hand, values, 7, bins, h_cloud)
+            @test out_nan == out_hand
+
+            # A wider cloud keeps the given bandwidth: compare with a hand Gaussian-kernel ECDF
+            wide = 3 .* values
+            out_fixed = zeros(7)
+            empcdf_kernelsmoothed!(out_fixed, wide, 7, bins, 0.4)
+            expected = [mean(0.5 .* (1 .+ EmpiricalLikelihoodToolbox.erf.((b .- wide) ./ 0.4 ./ sqrt(2)))) for b in bins]
+            @test out_fixed ≈ expected
+
+            # The adaptive variant ignores the given bandwidth (old behaviour)
+            out_adaptive = zeros(7)
+            empcdf_kernelsmoothed_adaptive!(out_adaptive, wide, 7, bins, 0.4)
+            empcdf_kernelsmoothed!(out_nan, wide, 7, bins)
+            @test out_adaptive == out_nan
+            @test resolve_ecdf(:kernel_smoothed_adaptive) === empcdf_kernelsmoothed_adaptive!
+            @test empcdf_raw!(zeros(7), values, 7, bins, 0.4) == empcdf_raw!(zeros(7), values, 7, bins)
+        end
+
+        @testset "create_bins fixes the bandwidth from the observed data" begin
+            stat, dc, buffers, _ = prepare_summary(data, StandardECDF(5))
+            cache = buffers.index_cache
+            nx, _ = resample_sizes(dc.options.resampling_type, length(cache))
+            @test stat.bandwidths ≈ [silverman_bandwidth(vec(data[:, cache]), nx)]
+
+            data2 = vcat(data, 5 .* wiggly(120; seed = 3))
+            stat2, dc2, buffers2, _ = prepare_summary(data2, StandardECDF(5, 2))
+            for ii in 1:2
+                @test stat2.bandwidths[ii] ≈ silverman_bandwidth(data2[ii, buffers2.index_cache], nx)
+            end
+
+            stat_diff, dc_diff, buffers_diff, _ = prepare_summary(data, StandardECDFDiff(5, 1))
+            cache_diff = buffers_diff.index_cache
+            nx_diff, _ = resample_sizes(dc_diff.options.resampling_type, length(cache_diff))
+            differences = vec(dc_diff.differences[1][:, cache_diff])
+            @test stat_diff.bandwidths ≈ [silverman_bandwidth(differences, nx_diff)]
+        end
+
+        @testset "user bins still get a bandwidth; a user bandwidth is kept" begin
+            dc = make_container(data)
+            cache = collect(1:n_obs)
+            stat = create_bins(dc, StandardECDF([-1.0, 0.0, 1.0]), dc.options, cache)
+            @test stat.bins == [[-1.0, 0.0, 1.0]]
+            @test length(stat.bandwidths) == 1 && isfinite(stat.bandwidths[1])
+
+            preset = StandardECDF(nothing, [0.25], 4, 4, "ECDF_nbin=4")
+            @test create_bins(dc, preset, dc.options, cache).bandwidths == [0.25]
+        end
+
+        @testset "two-cloud summaries: one bandwidth per ECDF" begin
+            stat_cil, _, _, _ = prepare_summary(data, CIL(6))
+            @test length(stat_cil.bandwidths) == 1 && stat_cil.bandwidths[1] > 0
+            stat_id, _, _, _ = prepare_summary(data, ID(6, [1, 2]))
+            @test length(stat_id.bandwidths) == 2 && all(>(0), stat_id.bandwidths)
+        end
+
+        @testset "the simulated summary uses the observed bandwidth" begin
+            target, _ = make_target(data, StandardECDF(6); ecdf_calculation_type = :kernel_smoothed,
+                                    training_resamplings = 20)
+            stat = target.summary_statistics.statistics[1]
+            h_fixed = stat.bandwidths[1]
+            bins = stat.bins[1]
+            cache = target.buffers.index_cache
+
+            simulation = 4 .* target.data.observations             # wider spread than the data
+            sim_container = DataContainer(observations = simulation, differences = Matrix{Float64}[],
+                                          options = target.options)
+            out = zeros(6)
+            calculate_summary_statistic!(out, stat, cache, cache, target, sim_container, target.buffers)
+            expected = zeros(6)
+            empcdf_kernelsmoothed!(expected, vec(simulation[:, cache]), 6, bins, h_fixed)
+            @test out == expected
+        end
+    end
 end

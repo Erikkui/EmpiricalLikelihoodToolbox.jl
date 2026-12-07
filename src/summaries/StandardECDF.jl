@@ -5,6 +5,8 @@ Standard empirical cumulative distribution function summary statistic, with a fi
 
 # Fields
 - `bins::B`: The bin edges for the ECDF. If `nothing`, the bins will be automatically calculated from the data.
+- `bandwidths::BW`: The kernel bandwidth of the ECDF (used with `ecdf_calculation_type = :kernel_smoothed`),
+  fixed by `TargetData` from the observed data. `nothing` until then.
 - `nbin::Int`: The number of bins for the ECDF. Mandatory if `bins` is `nothing`.
 - `summary_length::Int`: The length of the summary statistic vector, equal to `nbin`.
 - `name::String`: The statistic's name from `generate_stat_name`, set by the constructors.
@@ -17,20 +19,21 @@ stat = StandardECDF([0.0, 0.1, 0.2, 0.3, 0.4, 0.5])  # Create a StandardECDF wit
 
 See also [`StandardECDFDiff`](@ref), [`StandardECDFMultiDimensional`](@ref), [`CIL`](@ref).
 """
-struct StandardECDF{B} <: StandardECDFSummary
+struct StandardECDF{B, BW} <: StandardECDFSummary
     bins::B
+    bandwidths::BW
     nbin::Int
     summary_length::Int
     name::String
 end
 
 function StandardECDF( nbin::Int)
-    return with_name( StandardECDF( nothing, nbin, nbin, "" ) )
+    return with_name( StandardECDF( nothing, nothing, nbin, nbin, "" ) )
 end
 
 function StandardECDF( bins::AbstractVector{<:Real} )
     bins_vec = collect( vec(bins) )
-    return with_name( StandardECDF( [bins_vec], length(bins_vec), length(bins_vec), "" ) )
+    return with_name( StandardECDF( [bins_vec], nothing, length(bins_vec), length(bins_vec), "" ) )
 end
 
 function calculate_summary_statistic!(  # To be used in target and bin initialization
@@ -46,9 +49,11 @@ function calculate_summary_statistic!(  # To be used in target and bin initializ
     nbins = summary_statistic.nbin
     bins = summary_statistic.bins[1]
 
+    bandwidth = _bandwidth( summary_statistic.bandwidths, 1 )
+
     data_X = @view data.observations[ :, x_inds ]
 
-    empcdf!( view_out, data_X, nbins, bins )
+    empcdf!( view_out, data_X, nbins, bins, bandwidth )
 
     return nothing
 end
@@ -69,8 +74,10 @@ function calculate_summary_statistic!(  # To be used in MCMC
     nbins = summary_statistic.nbin
     bins = summary_statistic.bins[1]
 
+    bandwidth = _bandwidth( summary_statistic.bandwidths, 1 )
+
     data_X = @view Rsim[ :, x_inds ]
-    empcdf!( view_out, data_X, nbins, bins )
+    empcdf!( view_out, data_X, nbins, bins, bandwidth )
 
     return nothing
 end

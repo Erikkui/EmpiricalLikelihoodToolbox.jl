@@ -90,6 +90,9 @@ function log_likelihood!( method_data, bsl::BSL, inference_state, target, model,
     buffers = target.buffers
     sim_summaries = buffers.method_buffer
 
+    # Index sets from their own stream, derived from the step seed (common random numbers)
+    resampler_rng = _resampler_rng( rng )
+
     for jj in 1:bsl.n_sim
         # n_loss_evals == 1 under BSL (check_method_options), so this is one simulation
         Rsim_containers = create_simulated_data( model, target, buffers, options, rng )
@@ -99,7 +102,7 @@ function log_likelihood!( method_data, bsl::BSL, inference_state, target, model,
             return -Inf
         end
 
-        sim_statistic = calculate_simulated_statistics( target, Rsim_container, summaries, buffers, options )
+        sim_statistic = calculate_simulated_statistics( target, Rsim_container, summaries, buffers, options, resampler_rng )
         sim_summaries[:, jj] .= sim_statistic
     end
 

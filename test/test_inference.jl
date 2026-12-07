@@ -80,7 +80,12 @@
         target, _ = make_target(data, StandardECDF(5); apply_debias = true, n_loss_evals = 2)
         @test size(target.buffers.method_buffer) == (target.summary_length, 2)
 
-        @test_throws ArgumentError make_target(data, ChamferDistance(1);
+        # RobustChamfer: only the Chamfer summaries give the pair term ρ(y, y′)
+        chamfer_target, _ = make_target(data, ChamferDistance(1), ChamferDistanceDiff(1, 1);
+                                        apply_debias = true, n_loss_evals = 2,
+                                        inference_method = GSL(loss = RobustChamfer()))
+        @test chamfer_target.options.apply_debias
+        @test_throws ArgumentError make_target(data, ChamferDistance(1), StandardECDF(5);
                                                apply_debias = true, n_loss_evals = 2,
                                                inference_method = GSL(loss = RobustChamfer()))
         @test_throws ArgumentError make_target(data, StandardECDF(5); apply_debias = true,

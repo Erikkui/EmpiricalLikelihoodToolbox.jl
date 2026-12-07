@@ -39,8 +39,8 @@ matters: `core_types.jl` and `utils/utils.jl` first, `mcmc/loss_functions.jl` be
 | `src/core_types.jl` | Abstract types, `MethodsOptions`, `BufferContainer`, containers |
 | `src/models/` | Simulation models, `solvers.jl` |
 | `src/summaries/` | Summary statistics, ECDF and Chamfer kernels |
-| `src/utils/` | `utils.jl`, `resamplers.jl`, `bin_calculation.jl`, `chi2_test.jl` |
-| `src/inference/` | `interface.jl`, `GSL.jl`, `BSL.jl`, `ABC/{method,pilot,mcmc,post_correct}.jl` |
+| `src/utils/` | `utils.jl`, `scaling.jl` (point scaling), `resamplers.jl`, `bin_calculation.jl`, `chi2_test.jl` |
+| `src/inference/` | `interface.jl`, `GSL.jl`, `BSL.jl`, `ABC/{method,pilot,mcmc,post_correct}.jl`, `sandwich.jl` (included after `mcmc/runner.jl`) |
 | `src/mcmc/` | `target.jl`, samplers (`AM.jl`, `DRAM.jl`, `runner.jl`) and their parts |
 
 Three layers: (1) **inference methods** set up the target and evaluate the log-likelihood once;
@@ -60,10 +60,15 @@ code; (3) **ABC population algorithms** (`src/abc/{rejection,smc}.jl`, included 
    `JointSummaryStatistics(s1, s2, ...)` concatenates outputs.
    Informal interface (copy an existing file): two `calculate_summary_statistic!` methods (training:
    one `DataContainer`; MCMC: observed + simulated), `allocate_buffer`, `get_summary_length`,
+   (two-cloud summaries except `ChamferECDF`: a third, two-container form `(…, x_inds, y_inds,
+   data_A, data_B, buffers)` holds the body; the other two are wrappers. The RobustChamfer
+   correction calls it on two simulations.)
    `required_diff_order`, `generate_stat_name`, `finalize_summary`. ECDF summaries also implement
    `get_bin_quantity`; `create_bins` (`utils/bin_calculation.jl`) picks edges within the 0.5–99.5 %
    quantiles, spaced by `axis_uniform` (`:xax`, `:yax` equal-mass, `:log`). Bins given to a
-   constructor are kept (`_has_existing_bins`). Chamfer summaries keep a `ChamferWorkspace`
+   constructor are kept (`_has_existing_bins`). ECDF summaries except `ChamferECDF` also hold
+   `bandwidths` (one per ECDF), always filled in `create_bins` from the observed values; the
+   `empcdf!` functions take it as 5th argument (`NaN` = per-cloud rule). Chamfer summaries keep a `ChamferWorkspace`
    (`KDTree!`, needs NearestNeighbors 0.4.29) in `buffer`; `ChamferECDF` resamples on its own index cache.
 3. **Resamplers** (`utils/resamplers.jl`): callable structs, `resampler(data_container, options,
    index_cache) -> (x_inds, y_inds)`. `LengthChangingSampler`: `RademacherSplit`,
@@ -73,13 +78,16 @@ code; (3) **ABC population algorithms** (`src/abc/{rejection,smc}.jl`, included 
    `n_summaries`/`n_loss_evals` (averaging), `standardize`, embedding. `TargetData` fills in `N_obs`
    (raw length = simulation length) and `effective_N_obs` (after embedding and trimming).
 5. **`TargetData(data, joint_stats, options, model; priors, rng)`** (`mcmc/target.jl`): entry point,
-   `data` is the raw `Matrix{Float64}`. Order: `check_method_options`, `N_obs`, prior warnings,
-   embedding, `DataContainer`, derivatives, all buffers, bins, `train_target`,
+   `data` is the raw `Matrix{Float64}`. Order: `check_method_options`, `_check_debias_summaries`,
+   `N_obs`, prior warnings, embedding, point scaling (`options.scaling` is replaced by the fitted
+   one; `create_simulated_data` applies it to every simulation), `DataContainer`, derivatives, all buffers, bins, `train_target`,
    `finalize_target_covariance`, store model, `finalize_inference_method`. Returns
    `(target, training_summaries)`. The 5-arg form with a `loss` argument is a deprecated shim.
    `active_names = Val( model.active_parameters )` (type-stable hot loop) is set here: never replace
    `target.model` with a model with other active parameters.
 6. **MCMC**: `mcmcrun(target, mcmc_options) -> (results, state)`; returns the partial chain on error.
+   With `MCMCOptions.sandwich_adjust`, `results.sandwich` holds `sandwich_adjust(...)` (computed
+   outside the try block, so its errors propagate).
 
 ## Inference method interface (`src/inference/interface.jl`)
 
@@ -112,8 +120,10 @@ code puts `string(inference_method)` in file names: keep this output stable.
   and `inverse_scaling`. `regularized_cholesky` (`utils/utils.jl`) is shared by GSL, BSL and ABC.
 - Option rules: BSL rejects `standardize`; GSL rejects it with `NoResampling`; ABC rejects
   `standardize`, `MCMCOptions.loss_function` and the deprecated `TargetData`. `apply_debias`
-  (GSL only, `apply_debias` in `loss_functions.jl`) needs an even `n_loss_evals ≥ 2` and rejects
-  `RobustChamfer`; BSL and ABC reject it. A non-`nothing`
+  (GSL only, `apply_debias`/`pair_loss` in `loss_functions.jl`) needs an even `n_loss_evals ≥ 2`;
+  with `RobustChamfer` every summary must be `ChamferDistance(Diff)` (checked in `TargetData`);
+  BSL and ABC reject it. `scaling` other than `NoScaling` rejects `axis_uniform = :log`.
+  `sandwich_adjust` needs GSL, `n_summaries = 1` and no `ChamferECDF`. A non-`nothing`
   `MCMCOptions.loss_function` must equal the method's loss, else `mcmcrun` throws.
 
 ## ABC (`src/inference/ABC/`, `src/abc/`)

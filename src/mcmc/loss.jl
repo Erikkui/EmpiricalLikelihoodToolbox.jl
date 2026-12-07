@@ -22,6 +22,7 @@ function create_simulated_data( model, target, buffers, options, rng )
             Rsim .= -Inf
         else
             embedding!( Rsim, Rsim_sol, embedding_dim, embedding_type )
+            apply_scaling!( options.scaling, Rsim )    # the constants fitted on the observed cloud
             if maximum( diff_orders ) > 0
                 calculate_diffs!( Rsim_diff, Rsim, diff_orders, dt_obs )
             end
@@ -31,7 +32,9 @@ function create_simulated_data( model, target, buffers, options, rng )
     return Rsim_container_all
 end
 
-function calculate_simulated_statistics( target, Rsim_container, summaries, buffers, options )
+# `rng` drives the resampler draws (index sets); see _resampler_rng.
+function calculate_simulated_statistics( target, Rsim_container, summaries, buffers, options,
+                                         rng::AbstractRNG = Random.default_rng() )
     resampler = options.resampling_type
     n_summaries = options.n_summaries
 
@@ -46,7 +49,7 @@ function calculate_simulated_statistics( target, Rsim_container, summaries, buff
     else
         for ii in 1:n_summaries
             view_in = @view resample_buffer[ :, ii ]
-            x_inds, y_inds = resampler( target.data, options, index_cache )
+            x_inds, y_inds = resampler( target.data, options, index_cache, rng )
             summaries( view_in, x_inds, y_inds, target, Rsim_container, buffers )
         end
     end
@@ -56,4 +59,14 @@ function calculate_simulated_statistics( target, Rsim_container, summaries, buff
     mean!( sim_statistic, resample_buffer )
 
     return sim_statistic
+end
+
+# The stream for the resampler draws of one evaluation, derived from the evaluation's rng without
+# consuming it: the simulations are the same as without resampling, and current and proposal
+# (evaluated with the same seed) get the same index sets. Xoshiro hashes the seed, so the stream is
+# independent of the simulation stream.
+function _resampler_rng( rng::AbstractRNG )
+    stream_seed = rand( copy( rng ), UInt64 )
+    resampler_rng = Xoshiro( stream_seed )
+    return resampler_rng
 end

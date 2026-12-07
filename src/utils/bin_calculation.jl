@@ -117,16 +117,20 @@ function _has_existing_bins( statistic::AbstractSummaryStatistic )
     end
 end
 
+# Kernel bandwidths are fixed once from the observed data (Silverman's rule, see `silverman_bandwidth`), so that h does
+# not depend on θ. They are filled even when the user gave the bins; a bandwidth set by the user is kept.
+_has_existing_bandwidths( statistic ) = hasproperty( statistic, :bandwidths ) && !isnothing( statistic.bandwidths )
+
+# Plain (pooled) cdf summaries: one ECDF over all rows. Multidimensional ones: one ECDF per row.
+_pools_rows( ::Union{StandardECDF, StandardECDFDiff} ) = true
+_pools_rows( ::StandardECDFSummary ) = false
+
 # For basic and multidimensional cdf summaries
 function create_bins(
     data::DataContainer,
     statistic::StandardECDFSummary,
     options::MethodsOptions,
     index_cache::Vector{Int} )
-
-    if _has_existing_bins( statistic )
-        return statistic
-    end
 
     nbin = statistic.nbin
     axis_uniform = options.axis_uniform
@@ -137,14 +141,37 @@ function create_bins(
 
     ndim = size( R0, 1 )
 
+    new_statistic = statistic
+
     # Create bins, from the trimmed columns in index_cache (the same range the ECDF is evaluated on)
-    bins = Vector{ Vector{Float64} }( undef, ndim )
-    for ii in 1:ndim
-        data_ii = @view R0[ ii, index_cache ]
-        bins[ii] = _bin_select( data_ii, nbin, axis_uniform )
+    if !_has_existing_bins( statistic )
+        bins = Vector{ Vector{Float64} }( undef, ndim )
+        for ii in 1:ndim
+            data_ii = @view R0[ ii, index_cache ]
+            bins[ii] = _bin_select( data_ii, nbin, axis_uniform )
+        end
+        new_statistic = @set new_statistic.bins = bins
     end
 
-    new_statistic = @set statistic.bins = bins
+    # Bandwidths: m = number of values one ECDF call receives (nx points, times the rows if they are pooled)
+    if !_has_existing_bandwidths( statistic )
+        nx, _ = resample_sizes( options.resampling_type, length( index_cache ) )
+
+        if _pools_rows( statistic )
+            pooled = vec( R0[ :, index_cache ] )
+            n_points = nx * ndim
+            bandwidths = [ silverman_bandwidth( pooled, n_points ) ]
+        else
+            bandwidths = Vector{Float64}( undef, ndim )
+            for ii in 1:ndim
+                data_ii = @view R0[ ii, index_cache ]
+                bandwidths[ii] = silverman_bandwidth( data_ii, nx )
+            end
+        end
+
+        new_statistic = @set new_statistic.bandwidths = bandwidths
+    end
+
     return new_statistic
 end
 
@@ -157,7 +184,10 @@ function create_bins(
     options::MethodsOptions,
     index_cache::Vector{Int} )
 
-    if _has_existing_bins( statistic )
+    needs_bins = !_has_existing_bins( statistic )
+    needs_bandwidths = hasproperty( statistic, :bandwidths ) && !_has_existing_bandwidths( statistic )
+
+    if !needs_bins && !needs_bandwidths
         return statistic
     end
 
@@ -172,17 +202,34 @@ function create_bins(
         summary = get_bin_quantity( statistic, data, x_inds, y_inds )
         resampled_summaries_all[ii] = summary
     end
+
+    # Number of values one ECDF call receives: the length of one resample's quantity (eg. nx·ny distances for CIL)
+    n_points = size( first( resampled_summaries_all ), 1 )
     resampled_summaries_all = vcat( resampled_summaries_all... )
 
-    # Create bins
     ndim = size( resampled_summaries_all, 2 )
-    bins = Vector{ Vector{Float64} }( undef, ndim )
-    for ii in 1:ndim
-        data_ii = filter( isfinite, resampled_summaries_all[:, ii] )
-        bins[ii] = _bin_select( data_ii, nbin, axis_uniform )
+    new_statistic = statistic
+
+    # Create bins
+    if needs_bins
+        bins = Vector{ Vector{Float64} }( undef, ndim )
+        for ii in 1:ndim
+            data_ii = filter( isfinite, resampled_summaries_all[:, ii] )
+            bins[ii] = _bin_select( data_ii, nbin, axis_uniform )
+        end
+        new_statistic = @set new_statistic.bins = bins
     end
 
-    new_statistic = @set statistic.bins = bins
+    # Bandwidths, one per ECDF (column), from the same pooled observed values as the bins
+    if needs_bandwidths
+        bandwidths = Vector{Float64}( undef, ndim )
+        for ii in 1:ndim
+            data_ii = filter( isfinite, resampled_summaries_all[:, ii] )
+            bandwidths[ii] = silverman_bandwidth( data_ii, n_points )
+        end
+        new_statistic = @set new_statistic.bandwidths = bandwidths
+    end
+
     return new_statistic
 end
 

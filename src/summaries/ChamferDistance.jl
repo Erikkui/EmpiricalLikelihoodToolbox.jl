@@ -47,6 +47,27 @@ function ChamferDistance( neighbors::AbstractVector{<:Int} )
     return with_name( ChamferDistance( collect(vec(neighbors)), maximum(neighbors), length(neighbors), nothing, "" ) )
 end
 
+# Two-container form: the "x" set from data_A, the "y" set from data_B. Training passes the observed data twice,
+# MCMC the observed data and a simulation; the energy-score correction passes two simulations.
+function calculate_summary_statistic!(
+    view_out::AbstractVector{Float64},
+    summary_statistic::ChamferDistance,
+    x_inds::AbstractVector{<:Integer},
+    y_inds::AbstractVector{<:Integer},
+    data_A::DataContainer,
+    data_B::DataContainer,
+    buffers::BufferContainer )
+
+    data_X = @view data_A.observations[ :, x_inds ]
+    data_Y = @view data_B.observations[ :, y_inds ]
+
+    kvals = summary_statistic.neighbors
+
+    chamfer_distance!( view_out, summary_statistic.buffer, data_X, data_Y, kvals )
+
+    return nothing
+end
+
 function calculate_summary_statistic!(  # To be used in target and bin initialization
     view_out::AbstractVector{Float64},
     summary_statistic::ChamferDistance,
@@ -55,13 +76,7 @@ function calculate_summary_statistic!(  # To be used in target and bin initializ
     data::DataContainer,
     buffers::BufferContainer )
 
-    data_X = @view data.observations[ :, x_inds ]
-    data_Y = @view data.observations[ :, y_inds ]
-
-    kvals = summary_statistic.neighbors
-
-    chamfer_distance!( view_out, summary_statistic.buffer, data_X, data_Y, kvals )
-
+    calculate_summary_statistic!( view_out, summary_statistic, x_inds, y_inds, data, data, buffers )
     return nothing
 end
 
@@ -74,13 +89,7 @@ function calculate_summary_statistic!(  # To be used in MCMC
     sim_data_all::DataContainer,
     buffers::BufferContainer )
 
-    data_X = @view target.data.observations[ :, x_inds ]
-    Rsim = @view sim_data_all.observations[ :, y_inds ]
-
-    kvals = summary_statistic.neighbors
-
-    chamfer_distance!( view_out, summary_statistic.buffer, data_X, Rsim, kvals )
-
+    calculate_summary_statistic!( view_out, summary_statistic, x_inds, y_inds, target.data, sim_data_all, buffers )
     return nothing
 end
 

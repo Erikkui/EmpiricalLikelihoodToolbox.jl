@@ -66,6 +66,22 @@ function (SS::JointSummaryStatistics)(
     return nothing
 end
 
+# Two containers: the "x" set from data_A, the "y" set from data_B (eg. two simulations, for the
+# energy-score correction of RobustChamfer). Only valid when every summary has the two-container form.
+function (SS::JointSummaryStatistics)(
+    view_in,
+    x_inds::AbstractVector{<:Integer},
+    y_inds::AbstractVector{<:Integer},
+    data_A::DataContainer,
+    data_B::DataContainer,
+    buffers::BufferContainer )
+
+    summary_args = ( x_inds, y_inds, data_A, data_B, buffers )
+    _summarize_each!( view_in, 1, SS.statistics, summary_args )
+
+    return nothing
+end
+
 # Writes each summary into its slice of view_in, in order. Recursion over the tuple instead of a
 # foreach closure: the closure boxed the mutated start index, and the compiler unrolls the recursion
 # so every calculate_summary_statistic! call dispatches statically.

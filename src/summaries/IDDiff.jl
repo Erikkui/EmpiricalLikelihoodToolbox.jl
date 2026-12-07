@@ -1,6 +1,6 @@
 
 """
-    IDDiff{B, T, BUF}
+    IDDiff{B, BW, T, BUF}
 
 Intrinsic-dimension nearest-neighbour ratio ECDF computed on a numerical derivative of the data.
 
@@ -15,6 +15,8 @@ boundary columns by padding.
 
 # Fields
 - `bins::B`: One vector of bin edges per requested neighbour. If `nothing`, calculated from the data.
+- `bandwidths::BW`: One kernel bandwidth per requested neighbour (used with `ecdf_calculation_type = :kernel_smoothed`),
+  fixed by `TargetData` from the observed ratios. `nothing` until then.
 - `nbin::Int`: The number of bins per neighbour.
 - `diff_order::Int`: How many times to differentiate. `1` is the first derivative.
 - `neighbors::T`: The neighbour indices to use, always stored as a vector.
@@ -30,8 +32,9 @@ stat = IDDiff(10, [1, 3], 1)   # two ratios, summary_length == 20
 
 See also [`ID`](@ref), [`CILDiff`](@ref).
 """
-struct IDDiff{B, T, BUF} <: IDSummary
+struct IDDiff{B, BW, T, BUF} <: IDSummary
     bins::B
+    bandwidths::BW
     nbin::Int
     diff_order::Int
     neighbors::T
@@ -42,18 +45,18 @@ end
 
 function IDDiff( nbin::Int, neighbors::Int, diff_order::Int )
     summary_len = length( neighbors )*nbin
-    return with_name( IDDiff( nothing, nbin, diff_order, [neighbors], summary_len, nothing, "" ) )
+    return with_name( IDDiff( nothing, nothing, nbin, diff_order, [neighbors], summary_len, nothing, "" ) )
 end
 
 function IDDiff( nbin::Int, neighbors::AbstractVector{<:Int}, diff_order::Int )
     summary_len = length( neighbors )*nbin
-    return with_name( IDDiff( nothing, nbin, diff_order, vec(neighbors), summary_len, nothing, "" ) )
+    return with_name( IDDiff( nothing, nothing, nbin, diff_order, vec(neighbors), summary_len, nothing, "" ) )
 end
 
 function IDDiff( bins::AbstractVector{<:Real}, neighbors::Int, diff_order::Int )
     bins_vec = collect( vec(bins) )
     nbin = length( bins_vec )
-    return with_name( IDDiff( [bins_vec], nbin, diff_order, [neighbors], nbin, nothing, "" ) )
+    return with_name( IDDiff( [bins_vec], nothing, nbin, diff_order, [neighbors], nbin, nothing, "" ) )
 end
 
 function IDDiff( bins::AbstractVector{<:AbstractVector{<:Real}}, neighbors::AbstractVector{<:Int}, diff_order::Int )
@@ -65,83 +68,29 @@ function IDDiff( bins::AbstractVector{<:AbstractVector{<:Real}}, neighbors::Abst
     all( length(b) == nbin for b in bins_vecs ) || throw( ArgumentError(
         "all bins vectors must have the same length" ) )
 
-    return with_name( IDDiff( bins_vecs, nbin, diff_order, vec(neighbors), length(neighbors)*nbin, nothing, "" ) )
+    return with_name( IDDiff( bins_vecs, nothing, nbin, diff_order, vec(neighbors), length(neighbors)*nbin, nothing, "" ) )
 end
 
-function calculate_summary_statistic!(  # To be used in target and bin initialization
+# Two-container form: the "x" set from data_A, the "y" set from data_B. Training passes the observed data twice,
+# MCMC the observed data and a simulation; the energy-score correction passes two simulations.
+function calculate_summary_statistic!(
     view_out::AbstractVector{Float64},
     summary_statistic::IDDiff,
     x_inds::AbstractVector{<:Integer},
     y_inds::AbstractVector{<:Integer},
-    data::DataContainer,
+    data_A::DataContainer,
+    data_B::DataContainer,
     buffers::BufferContainer )
 
-    empcdf! = data.options.ecdf_function
+    empcdf! = data_A.options.ecdf_function
 
     nbin = summary_statistic.nbin
     bins = summary_statistic.bins
     neighbors = summary_statistic.neighbors
     diff_order = summary_statistic.diff_order
 
-    stat_buffer = summary_statistic.buffer
-    dist_buffer_xy = stat_buffer.dist_buffer
-    dist_buffer_yx = stat_buffer.dist_buffer_aux
-    ratio_buffer = stat_buffer.ratio_buffer
-
-    sort_max = maximum( neighbors ) + 1
-    n_rows = size( dist_buffer_xy, 1 )
-
-    data_X = @view data.differences[ diff_order ][ :, x_inds ]
-    data_Y = @view data.differences[ diff_order ][ :, y_inds ]
-
-    pairwise!( dist_buffer_xy, Euclidean(), data_X, data_Y; dims = 2 )
-    copyto!( dist_buffer_yx, dist_buffer_xy )
-
-    # Sort each row of the distance buffer and keep only specified neighbors
-    # Sort each row from x->y and each column from y->x of the distance buffers and keep only specified neighbors
-    for row in eachrow( dist_buffer_xy )
-        partialsort_smallest!( row, sort_max )
-    end
-    for col in eachcol( dist_buffer_yx )
-        partialsort_smallest!( col, sort_max )
-    end
-
-    # Compute the eCDF summary statistic
-    for ii in eachindex(neighbors)
-        dist_ind = neighbors[ii]
-
-        # Apply transformation u = 1 - 1/ratio, mapping values to [0, 1] instead of [1, Inf)
-        # X --> Y
-        @views ratio_buffer[ 1:n_rows ] .= 1.0 .-  dist_buffer_xy[:, dist_ind] ./ dist_buffer_xy[:, dist_ind+1]
-        # Y --> X
-        @views ratio_buffer[ n_rows+1:end ] .= 1.0 .-  dist_buffer_yx[ dist_ind, : ] ./ dist_buffer_yx[ dist_ind+1, :]
-
-        bins_ii = bins[ii]
-        cdf_view = @view view_out[ (ii-1)*nbin+1 : ii*nbin ]
-        empcdf!( cdf_view, ratio_buffer, nbin, bins_ii )
-    end
-
-    return nothing
-end
-
-function calculate_summary_statistic!(  # To be used in MCMC
-    view_out::AbstractVector{Float64},
-    summary_statistic::IDDiff,
-    x_inds::AbstractVector{<:Integer},
-    y_inds::AbstractVector{<:Integer},
-    target::TargetData,
-    sim_data_all::DataContainer,
-    buffers::BufferContainer )
-
-    empcdf! = target.data.options.ecdf_function
-
-    nbin = summary_statistic.nbin
-    bins = summary_statistic.bins
-    neighbors = summary_statistic.neighbors
-    diff_order = summary_statistic.diff_order
-
-    R0_diff = target.data.differences[ diff_order ]
-    Rsim_diff = sim_data_all.differences[ diff_order ]
+    R0_diff = data_A.differences[ diff_order ]
+    Rsim_diff = data_B.differences[ diff_order ]
 
     stat_buffer = summary_statistic.buffer
     dist_buffer_xy = stat_buffer.dist_buffer
@@ -177,9 +126,35 @@ function calculate_summary_statistic!(  # To be used in MCMC
 
         bins_ii = bins[ii]
         cdf_view = @view view_out[ (ii-1)*nbin+1 : ii*nbin ]
-        empcdf!( cdf_view, ratio_buffer, nbin, bins_ii )
+        bandwidth = _bandwidth( summary_statistic.bandwidths, ii )
+        empcdf!( cdf_view, ratio_buffer, nbin, bins_ii, bandwidth )
     end
 
+    return nothing
+end
+
+function calculate_summary_statistic!(  # To be used in target and bin initialization
+    view_out::AbstractVector{Float64},
+    summary_statistic::IDDiff,
+    x_inds::AbstractVector{<:Integer},
+    y_inds::AbstractVector{<:Integer},
+    data::DataContainer,
+    buffers::BufferContainer )
+
+    calculate_summary_statistic!( view_out, summary_statistic, x_inds, y_inds, data, data, buffers )
+    return nothing
+end
+
+function calculate_summary_statistic!(  # To be used in MCMC
+    view_out::AbstractVector{Float64},
+    summary_statistic::IDDiff,
+    x_inds::AbstractVector{<:Integer},
+    y_inds::AbstractVector{<:Integer},
+    target::TargetData,
+    sim_data_all::DataContainer,
+    buffers::BufferContainer )
+
+    calculate_summary_statistic!( view_out, summary_statistic, x_inds, y_inds, target.data, sim_data_all, buffers )
     return nothing
 end
 
