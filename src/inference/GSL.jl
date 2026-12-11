@@ -104,6 +104,14 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
     # Index sets from their own stream, derived from the step seed (common random numbers)
     resampler_rng = _resampler_rng( rng )
 
+    # With shared_observed_half, one observed index set for all clouds of this evaluation (copied: the
+    # resampler returns views of the index cache, which the per-cloud draws reshuffle)
+    shared_x_inds = nothing
+    if options.shared_observed_half
+        x_inds, _ = options.resampling_type( target.data, options, buffers.index_cache, resampler_rng )
+        shared_x_inds = collect( x_inds )
+    end
+
     # n_loss_evals is the number of times to evaluate the loss function on new simulations and average the result to reduce the effect of noise.
     Rsim_container_all = create_simulated_data( model, target, buffers, options, rng )
     for ii in 1:options.n_loss_evals
@@ -114,7 +122,8 @@ function log_likelihood!( method_data, gsl::GSL, inference_state, target, model,
             return -Inf
         end
 
-        sim_statistic = calculate_simulated_statistics( target, Rsim_container_ii, summaries, buffers, options, resampler_rng )
+        sim_statistic = calculate_simulated_statistics( target, Rsim_container_ii, summaries, buffers, options, resampler_rng;
+                                                        shared_x_inds = shared_x_inds )
         loss += loss_function( sim_statistic, target.obs_mean, target.cov_factorization )
 
         # sim_statistic is a shared buffer, overwritten by the next evaluation: keep a copy

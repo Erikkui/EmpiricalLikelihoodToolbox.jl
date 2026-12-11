@@ -15,7 +15,9 @@ covariance `H⁻¹ J H⁻¹` along the identified directions.
   the simulations with `S(x_b)` of the replicate instead of the fixed target mean; two-cloud
   summaries see the replicate through their observed index set. The gradient is the central
   difference averaged over `n_gradient_seeds` simulation seeds, and the Monte Carlo part of `J` is
-  removed with a Richardson step over the odd and even seeds.
+  removed with a Richardson step over the odd and even seeds. For a length-changing resampler the
+  simulated index set is drawn afresh for every seed (shared by all replicates), so that only the
+  observed data differ between replicates.
 
 The samples `z = (θ - θ₀)/sd` are rescaled along the eigenvectors `v_k` of the scaled curvature
 `H_z = D H D` (`D = diag(sd)`): a direction with eigenvalue `λ_k > identified_threshold · max λ`
@@ -375,20 +377,46 @@ function _sandwich_gradient_cov( evaluator, center, steps, n_replicates, n_gradi
     seed_offset = rand( UInt64 )
     draws = [ _replicate_draw( evaluator ) for _ in 1:n_replicates ]
 
+    # A replicate fixes the observed data only. The simulated index set belongs to the simulation:
+    # it is drawn afresh for every seed and shared by all replicates. Kept fixed per replicate, its
+    # effect on the gradient would not average out over the seeds and would be counted as data
+    # variance (on L63 Chamfer this made J 1.4-3x too large).
+    resampler = evaluator.target.options.resampling_type
+    fresh_simulated_inds = !( resampler isa LengthPreservingSampler )
+
     # gradients[ b, j, s ]: central difference of replicate b along j with seed s
     gradients = zeros( n_replicates, npar, n_gradient_seeds )
     losses_plus = zeros( n_replicates )
     losses_minus = zeros( n_replicates )
-    for ss in 1:n_gradient_seeds, jj in 1:npar
+    for ss in 1:n_gradient_seeds
         seed = seed_offset + UInt64( ss )
-        step = _unit_step( npar, jj, steps[jj] )
-        _losses_at!( losses_plus, evaluator, center .+ step, seed, draws )
-        _losses_at!( losses_minus, evaluator, center .- step, seed, draws )
-        gradients[ :, jj, ss ] .= ( losses_plus .- losses_minus ) ./ ( 2 * steps[jj] )
+
+        seed_draws = draws
+        if fresh_simulated_inds
+            simulated_inds = _simulated_inds( evaluator.target, seed )
+            seed_draws = [ _ObservedDraw( draw.x_inds, simulated_inds, draw.one_cloud_inds, draw.reference ) for draw in draws ]
+        end
+
+        for jj in 1:npar
+            step = _unit_step( npar, jj, steps[jj] )
+            _losses_at!( losses_plus, evaluator, center .+ step, seed, seed_draws )
+            _losses_at!( losses_minus, evaluator, center .- step, seed, seed_draws )
+            gradients[ :, jj, ss ] .= ( losses_plus .- losses_minus ) ./ ( 2 * steps[jj] )
+        end
     end
 
     gradient_cov, mc_fraction = _richardson_gradient_cov( gradients )
     return gradient_cov, mc_fraction
+end
+
+# The simulated index set of one seed: the y set of a resampler draw from an RNG derived from the
+# seed (separate from the simulation stream), on a copy of the index cache.
+function _simulated_inds( target, seed )
+    rng = Xoshiro( hash( seed, UInt64( 0x5eed ) ) )
+    index_cache = copy( target.buffers.index_cache )
+    _, y_inds = target.options.resampling_type( target.data, target.options, index_cache, rng )
+    simulated_inds = collect( y_inds )
+    return simulated_inds
 end
 
 # J from the seed-averaged gradients, with the Monte Carlo part (∝ 1/n_seeds) removed:

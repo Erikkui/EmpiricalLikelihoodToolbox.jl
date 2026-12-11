@@ -32,9 +32,11 @@ function create_simulated_data( model, target, buffers, options, rng )
     return Rsim_container_all
 end
 
-# `rng` drives the resampler draws (index sets); see _resampler_rng.
+# `rng` drives the resampler draws (index sets); see _resampler_rng. With `shared_x_inds` (a vector of
+# observed indices), the resampler's observed set is replaced by it and only the simulated set is drawn
+# (see MethodsOptions.shared_observed_half). Not used on the fast path of a length-preserving resampler.
 function calculate_simulated_statistics( target, Rsim_container, summaries, buffers, options,
-                                         rng::AbstractRNG = Random.default_rng() )
+                                         rng::AbstractRNG = Random.default_rng(); shared_x_inds = nothing )
     resampler = options.resampling_type
     n_summaries = options.n_summaries
 
@@ -50,6 +52,9 @@ function calculate_simulated_statistics( target, Rsim_container, summaries, buff
         for ii in 1:n_summaries
             view_in = @view resample_buffer[ :, ii ]
             x_inds, y_inds = resampler( target.data, options, index_cache, rng )
+            if !isnothing( shared_x_inds )
+                x_inds = shared_x_inds
+            end
             summaries( view_in, x_inds, y_inds, target, Rsim_container, buffers )
         end
     end

@@ -42,6 +42,10 @@ Base.@kwdef struct MethodsOptions{R, F, E, IM, SC}
     inference_method::IM = GSL()
     apply_debias::Bool = false
     scaling::SC = RobustScaling()    # point scaling of the clouds (src/utils/scaling.jl); fitted by TargetData
+    # GSL with n_loss_evals > 1: draw the observed index set once per evaluation and share it between the
+    # n_loss_evals simulated clouds (as in the draft); only the simulated index set is drawn per cloud.
+    # false: every cloud gets its own observed index set.
+    shared_observed_half::Bool = false
 end
 
 #------------Buffer container for non-allocating in-place computations
